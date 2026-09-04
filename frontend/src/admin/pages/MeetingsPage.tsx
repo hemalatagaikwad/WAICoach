@@ -1,0 +1,362 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  Alert,
+  Box,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  FormControl,
+  InputLabel,
+  MenuItem,
+  Paper,
+  Select,
+  Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  TextField,
+  Typography,
+} from '@mui/material'
+import { useNavigate } from 'react-router-dom'
+import { getApiErrorMessage } from '../../api/client'
+import { copyText, meetingCanViewFeedback, meetingJoinUrl, teamsMeetingJoinUrl } from '../../utils/appRoutes'
+import {
+  createMeetingSchedule,
+  getAdminParticipants,
+  getAdminScenarios,
+  getMeetingSchedules,
+  startMeetingSchedule,
+  completeMeetingSchedule,
+} from '../api/adminApi'
+import { AdminPageHeader, EmptyState, LoadingBlock } from '../components/AdminPrimitives'
+import { useToast } from '../components/ToastProvider'
+import type { AdminScenario, MeetingSchedule, ParticipantListItem } from '../types'
+
+const initialForm = {
+  title: '',
+  scheduledAt: new Date(Date.now() + 60 * 60 * 1000).toISOString().slice(0, 16),
+  scenarioId: '',
+  userId: '',
+  attendeeEmail: '',
+}
+
+export default function MeetingsPage() {
+  const { showToast } = useToast()
+  const navigate = useNavigate()
+  const [items, setItems] = useState<MeetingSchedule[]>([])
+  const [participants, setParticipants] = useState<ParticipantListItem[]>([])
+  const [scenarios, setScenarios] = useState<AdminScenario[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [form, setForm] = useState(initialForm)
+  const [shareMeeting, setShareMeeting] = useState<MeetingSchedule | null>(null)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const [meetings, participantsResult, scenariosResult] = await Promise.all([
+        getMeetingSchedules(),
+        getAdminParticipants({ page: 1, pageSize: 200 }),
+        getAdminScenarios(),
+      ])
+      setItems(meetings)
+      setParticipants(participantsResult.items)
+      setScenarios(scenariosResult)
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Unable to load meetings.'))
+      setItems([])
+      setParticipants([])
+      setScenarios([])
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const participantOptions = useMemo(
+    () => participants.filter((p) => !!p.id),
+    [participants],
+  )
+
+  async function handleCreate() {
+    if (!form.title.trim() || !form.userId || !form.scenarioId || !form.scheduledAt) {
+      showToast('Title, participant, scenario, and date are required.', 'warning')
+      return
+    }
+
+    setSaving(true)
+    try {
+      const created = await createMeetingSchedule({
+        title: form.title.trim(),
+        scheduledAt: new Date(form.scheduledAt).toISOString(),
+        scenarioId: form.scenarioId,
+        userId: form.userId,
+        attendeeEmail: form.attendeeEmail.trim() || null,
+      })
+      showToast('Meeting scheduled. Share the join link with the learner.', 'success')
+      setDialogOpen(false)
+      setForm(initialForm)
+      setShareMeeting(created)
+      await load()
+    } catch (err) {
+      showToast(getApiErrorMessage(err, 'Unable to schedule meeting.'), 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  function resolveJoinUrl(meeting: MeetingSchedule) {
+    return meetingJoinUrl(meeting.id)
+  }
+
+  async function handleCopyJoinLink(meeting: MeetingSchedule) {
+    const url = resolveJoinUrl(meeting)
+    const copied = await copyText(url)
+    showToast(copied ? 'Join link copied.' : url, copied ? 'success' : 'info')
+  }
+
+  async function handleStart(id: string) {
+    try {
+      const updated = await startMeetingSchedule(id)
+      showToast('Meeting started and coaching session created.', 'success')
+      await load()
+      if (updated.sessionId) {
+        navigate(`/practice/${updated.sessionId}`)
+      }
+    } catch (err) {
+      showToast(getApiErrorMessage(err, 'Unable to start meeting.'), 'error')
+    }
+  }
+
+  async function handleComplete(id: string) {
+    try {
+      const updated = await completeMeetingSchedule(id)
+      showToast('Meeting completed. Feedback generated when the learner sent at least one message.', 'success')
+      await load()
+      if (updated.sessionId) {
+        navigate(`/feedback/${updated.sessionId}`)
+      }
+    } catch (err) {
+      showToast(getApiErrorMessage(err, 'Unable to complete meeting.'), 'error')
+    }
+  }
+
+  return (
+    <Box>
+      <AdminPageHeader
+        title="Meetings"
+        subtitle="Book a slot, copy the join link, and the learner talks to the AI by chat or microphone."
+        actions={
+          <Button variant="contained" onClick={() => setDialogOpen(true)}>
+            Schedule meeting
+          </Button>
+        }
+      />
+
+      {error ? (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {error}
+        </Alert>
+      ) : null}
+
+      <Paper elevation={0} sx={{ p: 2, border: '1px solid', borderColor: 'divider' }}>
+        {loading ? (
+          <LoadingBlock label="Loading meetings…" />
+        ) : items.length === 0 ? (
+          <EmptyState
+            title="No meetings scheduled"
+            description="Create a coaching meeting to assign a learner and scenario."
+          />
+        ) : (
+          <TableContainer>
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Title</TableCell>
+                  <TableCell>Participant</TableCell>
+                  <TableCell>Scenario</TableCell>
+                  <TableCell>Scheduled at</TableCell>
+                  <TableCell>Status</TableCell>
+                  <TableCell>Session</TableCell>
+                  <TableCell>Join link</TableCell>
+                  <TableCell>Actions</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {items.map((row) => (
+                  <TableRow key={row.id} hover>
+                    <TableCell>{row.title}</TableCell>
+                    <TableCell>{row.userName}</TableCell>
+                    <TableCell>{row.scenarioName}</TableCell>
+                    <TableCell>{new Date(row.scheduledAt).toLocaleString()}</TableCell>
+                    <TableCell>{row.status}</TableCell>
+                    <TableCell>{row.sessionId ? 'Created' : 'Not started'}</TableCell>
+                    <TableCell>
+                      <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
+                        <Button size="small" onClick={() => void handleCopyJoinLink(row)}>
+                          Copy link
+                        </Button>
+                        <Button size="small" href={resolveJoinUrl(row)}>
+                          Open
+                        </Button>
+                        <Button
+                          size="small"
+                          href={teamsMeetingJoinUrl(row.id)}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Open in Teams
+                        </Button>
+                      </Stack>
+                    </TableCell>
+                    <TableCell>
+                      <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
+                        {row.status !== 'InProgress' && row.status !== 'Completed' && (
+                          <Button size="small" onClick={() => void handleStart(row.id)}>
+                            Start
+                          </Button>
+                        )}
+                        {row.status === 'InProgress' && (
+                          <>
+                            {row.sessionId && (
+                              <Button size="small" onClick={() => navigate(`/practice/${row.sessionId}`)}>
+                                Open practice
+                              </Button>
+                            )}
+                            <Button size="small" onClick={() => void handleComplete(row.id)}>
+                              Complete
+                            </Button>
+                          </>
+                        )}
+                        {meetingCanViewFeedback(row) && (
+                          <Button size="small" onClick={() => navigate(`/feedback/${row.sessionId}`)}>
+                            Feedback
+                          </Button>
+                        )}
+                      </Stack>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        )}
+      </Paper>
+
+      <Dialog open={dialogOpen} onClose={() => !saving && setDialogOpen(false)} fullWidth maxWidth="sm">
+        <DialogTitle>Schedule a meeting</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ mt: 1 }}>
+            <TextField
+              label="Title"
+              value={form.title}
+              onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
+            />
+
+            <TextField
+              label="Scheduled date and time"
+              type="datetime-local"
+              value={form.scheduledAt}
+              onChange={(e) => setForm((prev) => ({ ...prev, scheduledAt: e.target.value }))}
+              InputLabelProps={{ shrink: true }}
+            />
+
+            <FormControl fullWidth>
+              <InputLabel id="meeting-participant">Participant</InputLabel>
+              <Select
+                labelId="meeting-participant"
+                label="Participant"
+                value={form.userId}
+                onChange={(e) => setForm((prev) => ({ ...prev, userId: e.target.value }))}
+                disabled={participantOptions.length === 0}
+              >
+                {participantOptions.length === 0 ? (
+                  <MenuItem value="">No participants available</MenuItem>
+                ) : (
+                  participantOptions.map((p) => (
+                    <MenuItem key={p.id} value={p.id}>
+                      {p.name} ({p.email})
+                    </MenuItem>
+                  ))
+                )}
+              </Select>
+            </FormControl>
+
+            <FormControl fullWidth>
+              <InputLabel id="meeting-scenario">Scenario</InputLabel>
+              <Select
+                labelId="meeting-scenario"
+                label="Scenario"
+                value={form.scenarioId}
+                onChange={(e) => setForm((prev) => ({ ...prev, scenarioId: e.target.value }))}
+                disabled={scenarios.length === 0}
+              >
+                {scenarios.length === 0 ? (
+                  <MenuItem value="">No scenarios available</MenuItem>
+                ) : (
+                  scenarios.map((s) => (
+                    <MenuItem key={s.id} value={s.id}>
+                      {s.name}
+                    </MenuItem>
+                  ))
+                )}
+              </Select>
+            </FormControl>
+
+            <TextField
+              label="Attendee email"
+              type="email"
+              value={form.attendeeEmail}
+              onChange={(e) => setForm((prev) => ({ ...prev, attendeeEmail: e.target.value }))}
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDialogOpen(false)} disabled={saving}>
+            Cancel
+          </Button>
+          <Button variant="contained" onClick={() => void handleCreate()} disabled={saving}>
+            {saving ? 'Saving…' : 'Save meeting'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={!!shareMeeting} onClose={() => setShareMeeting(null)} fullWidth maxWidth="sm">
+        <DialogTitle>Share this join link</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ mt: 1 }}>
+            <Typography>
+              Send this URL to {shareMeeting?.userName}. It opens Microsoft Teams, where they
+              choose chat or microphone.
+            </Typography>
+            <TextField
+              label="AI join link"
+              value={shareMeeting ? resolveJoinUrl(shareMeeting) : ''}
+              InputProps={{ readOnly: true }}
+              fullWidth
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setShareMeeting(null)}>Close</Button>
+          {shareMeeting ? (
+            <Button variant="contained" onClick={() => void handleCopyJoinLink(shareMeeting)}>
+              Copy link
+            </Button>
+          ) : null}
+        </DialogActions>
+      </Dialog>
+    </Box>
+  )
+}

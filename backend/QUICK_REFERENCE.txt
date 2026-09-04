@@ -1,0 +1,122 @@
+# Azure AD Credentials - Quick Reference Card
+
+## What You Need to Get
+
+| Value | Where to Find | Example |
+|-------|---|---|
+| **Tenant ID** | Azure AD → Properties | `f8cdef31-a31e-4b4a-93e4-5f571e91255a` |
+| **Client ID** | App Registration → Overview | `a1b2c3d4-e5f6-7890-abcd-ef1234567890` |
+| **Client Secret** | App Registration → Certificates & Secrets | `ABC~def.ghijk1-2345_LMNOP67890QRSTUVWxyz` |
+
+---
+
+## Quick 5-Minute Setup
+
+### 1. Get Tenant ID
+```
+Portal: https://portal.azure.com
+→ Azure Active Directory
+→ Properties
+→ Copy: Tenant ID
+```
+
+### 2. Register App
+```
+→ App registrations
+→ New registration
+→ Name: "WAI Coach Calendar - Test"
+→ Click Register
+→ Copy: Application (client) ID  ← This is your Client ID
+```
+
+### 3. Get Secret
+```
+→ Certificates & secrets
+→ New client secret
+→ Description: "Test"
+→ Click Add
+→ Copy immediately: Value column  ← This is your Client Secret
+```
+
+### 4. Add Permissions
+```
+→ API permissions
+→ Add permission
+→ Microsoft Graph
+→ Application permissions
+→ Add: Calendars.ReadWrite
+→ Add: User.Read.All
+→ Grant admin consent
+```
+
+### 5. Update Config
+**File:** `D:\WAICoach\backend\WaiCoach.Api\appsettings.json`
+
+```json
+"MicrosoftGraph": {
+  "Enabled": true,
+  "TenantId": "PASTE_TENANT_ID_HERE",
+  "ClientId": "PASTE_CLIENT_ID_HERE",
+  "ClientSecret": "PASTE_CLIENT_SECRET_HERE"
+}
+```
+
+### 6. Test
+```bash
+cd D:\WAICoach\backend\WaiCoach.Api
+dotnet run --launch-profile http
+```
+
+---
+
+## Where to Paste Each Value in appsettings.json
+
+```json
+{
+  "ConnectionStrings": {
+    "DefaultConnection": "..."
+  },
+  "MicrosoftGraph": {
+    "Enabled": true,
+    "TenantId": "← PASTE TENANT ID HERE (from Azure AD Properties)",
+    "ClientId": "← PASTE CLIENT ID HERE (from App Registration Overview)",
+    "ClientSecret": "← PASTE SECRET VALUE HERE (from Certificates & Secrets)"
+  },
+  ...
+}
+```
+
+---
+
+## ⚠️ Important Notes
+
+1. **Copy Secret Immediately** - You can only see it once after creation
+2. **Don't Share Secrets** - Never commit to GitHub or share with anyone
+3. **Grant Admin Consent** - Must have green checkmark on permissions
+4. **Use Application Permissions** - NOT Delegated permissions
+5. **For Testing Only** - This setup is for development/testing
+6. **Keep Secret Safe** - Use Azure Key Vault in production
+
+---
+
+## Verify It Works
+
+After updating `appsettings.json` and running the API:
+
+1. Go to Admin → Meetings
+2. Click "Schedule meeting"
+3. Create a test meeting
+4. Check participant's Outlook/Teams calendar
+5. You should see the meeting appear within seconds
+
+If it doesn't work:
+- Check API logs for errors
+- Verify credentials in appsettings.json
+- Make sure admin consent was granted
+- Check that both permissions show in Azure
+
+---
+
+## Still Stuck?
+
+See [TEAMS_CALENDAR_SETUP.md](TEAMS_CALENDAR_SETUP.md) for full details and troubleshooting.

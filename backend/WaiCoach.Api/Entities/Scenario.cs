@@ -1,0 +1,27 @@
+namespace WaiCoach.Api.Entities;
+
+public class Scenario
+{
+    public Guid Id { get; set; }
+    public string Role { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Objective { get; set; } = string.Empty;
+    public string Difficulty { get; set; } = string.Empty;
+    public string PersonaName { get; set; } = string.Empty;
+    public string PersonaRole { get; set; } = string.Empty;
+    public string PersonaDescription { get; set; } = string.Empty;
+    public string SystemPrompt { get; set; } = string.Empty;
+    public string GoldenRules { get; set; } = string.Empty;
+    /// <summary>Expected practice duration in minutes (admin library).</summary>
+    public int? DurationMinutes { get; set; }
+    /// <summary>Active or Inactive.</summary>
+    public string Status { get; set; } = "Active";
+    public string CommunicationStyle { get; set; } = string.Empty;
+    public Guid? PersonaId { get; set; }
+    public Guid? RubricId { get; set; }
+
+    public Persona? Persona { get; set; }
+    public Rubric? Rubric { get; set; }
+    public ICollection<PracticeSession> PracticeSessions { get; set; } = new List<PracticeSession>();
+    public ICollection<Enrollment> Enrollments { get; set; } = new List<Enrollment>();
+}

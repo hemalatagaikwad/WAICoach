@@ -1,0 +1,21 @@
+namespace WaiCoach.Api.DTOs;
+
+public class MeetingScheduleDto
+{
+    public Guid Id { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public DateTime ScheduledAt { get; set; }
+    public Guid ScenarioId { get; set; }
+    public string ScenarioName { get; set; } = string.Empty;
+    public Guid UserId { get; set; }
+    public string UserName { get; set; } = string.Empty;
+    public string? AttendeeEmail { get; set; }
+    public string Status { get; set; } = string.Empty;
+    public Guid? SessionId { get; set; }
+    public bool HasFeedback { get; set; }
+    public string? CalendarEventId { get; set; }
+    public string? JoinUrl { get; set; }
+    public string? AppJoinUrl { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime? UpdatedAt { get; set; }
+}

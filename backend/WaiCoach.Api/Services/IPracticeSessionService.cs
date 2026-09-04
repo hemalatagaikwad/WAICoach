@@ -1,0 +1,26 @@
+using WaiCoach.Api.DTOs;
+using WaiCoach.Api.Entities;
+
+namespace WaiCoach.Api.Services;
+
+public interface IPracticeSessionService
+{
+    Task<PracticeSession> CreateWithOpeningAsync(
+        Guid userId,
+        Scenario scenario,
+        CancellationToken cancellationToken = default);
+
+    Task EnsureOpeningMessageAsync(
+        PracticeSession session,
+        Scenario scenario,
+        CancellationToken cancellationToken = default);
+
+    Task<FeedbackDto> CompleteWithFeedbackAsync(
+        PracticeSession session,
+        CancellationToken cancellationToken = default);
+
+    Task IngestTranscriptAsync(
+        PracticeSession session,
+        IngestTranscriptRequest request,
+        CancellationToken cancellationToken = default);
+}

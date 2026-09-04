@@ -1,0 +1,127 @@
+export function meetingJoinPath(
+  meetingId: string,
+  mode?: 'text' | 'voice',
+  inTeams = false,
+): string {
+  const path = inTeams ? `/teams/join/${meetingId}` : `/join/${meetingId}`
+  return mode ? `${path}?mode=${mode}` : path
+}
+
+export function teamsTabBaseUrl(): string {
+  const configured = import.meta.env.VITE_TEAMS_TAB_BASE_URL
+  return (configured || window.location.origin).replace(/\/$/, '')
+}
+
+/**
+ * Opens the sideloaded WAI Coach personal tab on the meeting join page
+ * (Chat / Voice). Uses the local app id from env/.env.local.
+ */
+export function teamsMeetingJoinUrl(meetingId: string): string {
+  const webUrl = `${teamsTabBaseUrl()}/teams/join/${meetingId}`
+  const appId = import.meta.env.VITE_TEAMS_APP_ID
+  const entityId = import.meta.env.VITE_TEAMS_TAB_ENTITY_ID || 'voicePractice'
+  if (!appId) {
+    return webUrl
+  }
+
+  const params = new URLSearchParams({
+    webUrl,
+    label: 'Join WAI Coach',
+    context: JSON.stringify({ subEntityId: meetingId }),
+  })
+  return `https://teams.microsoft.com/l/entity/${appId}/${entityId}?${params.toString()}`
+}
+
+export function meetingJoinUrl(meetingId: string): string {
+  return `${window.location.origin}${meetingJoinPath(meetingId)}`
+}
+
+/** Calendar "Join Teams meeting" URLs, not the WAI Coach tab. */
+export function isNativeTeamsMeetingUrl(url?: string | null): boolean {
+  if (!url) return false
+  try {
+    const parsed = new URL(url)
+    const host = parsed.hostname.toLowerCase()
+    const isTeamsHost = host.includes('teams.microsoft.com') || host.includes('teams.live.com')
+    if (!isTeamsHost) return false
+    return !parsed.pathname.includes('/l/entity/')
+  } catch {
+    return false
+  }
+}
+
+export function resolveAppJoinUrl(meeting: {
+  id: string
+  appJoinUrl?: string | null
+  joinUrl?: string | null
+}) {
+  if (meeting.appJoinUrl && !isNativeTeamsMeetingUrl(meeting.appJoinUrl)) {
+    return meeting.appJoinUrl
+  }
+  if (meeting.joinUrl && !isNativeTeamsMeetingUrl(meeting.joinUrl)) {
+    return meeting.joinUrl
+  }
+  return teamsMeetingJoinUrl(meeting.id)
+}
+
+export async function copyText(value: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(value)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function isTeamsPath(pathname: string): boolean {
+  return pathname.startsWith('/teams')
+}
+
+export function textPracticePath(
+  sessionId: string,
+  inTeams: boolean,
+  meetingId?: string,
+): string {
+  if (meetingId) {
+    return inTeams
+      ? `/teams/join/${meetingId}/chat/${sessionId}`
+      : `/join/${meetingId}/chat/${sessionId}`
+  }
+  return inTeams ? `/teams/practice/${sessionId}` : `/practice/${sessionId}`
+}
+
+/** Opens the WAI Coach bot chat already joined to this meeting. */
+export function teamsBotJoinChatUrl(meetingId: string): string | null {
+  const botId = import.meta.env.VITE_TEAMS_BOT_ID
+  if (!botId) {
+    return null
+  }
+  const params = new URLSearchParams({
+    users: `28:${botId}`,
+    message: `joinchat ${meetingId}`,
+  })
+  return `https://teams.microsoft.com/l/chat/0/0?${params.toString()}`
+}
+
+export function voicePracticePath(sessionId: string, inTeams: boolean): string {
+  return inTeams ? `/teams/voice/${sessionId}` : `/voice-practice/${sessionId}`
+}
+
+export function feedbackPath(sessionId: string, inTeams: boolean): string {
+  return inTeams ? `/teams/feedback/${sessionId}` : `/feedback/${sessionId}`
+}
+
+export function meetingCanViewFeedback(meeting: {
+  status?: string | null
+  sessionId?: string | null
+  hasFeedback?: boolean
+}): boolean {
+  return Boolean(
+    meeting.sessionId &&
+      (meeting.hasFeedback || /^completed$/i.test(meeting.status || '')),
+  )
+}
+
+export function practiceHomePath(inTeams: boolean): string {
+  return inTeams ? '/teams/voice' : '/scenarios'
+}
