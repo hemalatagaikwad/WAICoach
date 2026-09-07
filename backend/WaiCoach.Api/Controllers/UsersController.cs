@@ -78,28 +78,6 @@ public class UsersController : ControllerBase
             .OrderByDescending(x => x.ScheduledAt)
             .ToListAsync(cancellationToken);
 
-        return Ok(meetings.Select(schedule =>
-        {
-            var sessionCompleted = schedule.PracticeSession is not null
-                && string.Equals(schedule.PracticeSession.Status, "Completed", StringComparison.OrdinalIgnoreCase);
-            return new MeetingScheduleDto
-            {
-                Id = schedule.Id,
-                Title = schedule.Title,
-                ScheduledAt = schedule.ScheduledAt,
-                ScenarioId = schedule.ScenarioId,
-                ScenarioName = schedule.Scenario?.Name ?? string.Empty,
-                UserId = schedule.UserId,
-                UserName = schedule.User?.Name ?? string.Empty,
-                AttendeeEmail = schedule.AttendeeEmail,
-                Status = sessionCompleted ? "Completed" : schedule.Status,
-                SessionId = schedule.SessionId,
-                HasFeedback = schedule.PracticeSession?.Feedback is not null,
-                CalendarEventId = schedule.CalendarEventId,
-                JoinUrl = schedule.JoinUrl,
-                AppJoinUrl = _appOptions.BuildMeetingJoinUrl(schedule.Id),
-                CreatedAt = schedule.CreatedAt,
-            };
-        }).ToList());
+        return Ok(meetings.Select(schedule => MeetingScheduleMapper.ToDto(schedule, _appOptions)).ToList());
     }
 }

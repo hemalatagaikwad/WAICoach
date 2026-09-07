@@ -23,4 +23,9 @@ public interface IPracticeSessionService
         PracticeSession session,
         IngestTranscriptRequest request,
         CancellationToken cancellationToken = default);
+
+    Task<(ConversationMessage UserMessage, ConversationMessage AiMessage)> ReplyToUserAsync(
+        PracticeSession session,
+        string userText,
+        CancellationToken cancellationToken = default);
 }

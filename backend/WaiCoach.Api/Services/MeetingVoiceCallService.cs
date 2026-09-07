@@ -1,0 +1,1158 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Azure.Communication.CallAutomation;
+using Azure.Messaging;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using WaiCoach.Api.Data;
+using WaiCoach.Api.Entities;
+using WaiCoach.Api.Options;
+
+namespace WaiCoach.Api.Services;
+
+public class MeetingVoiceCallService : IMeetingVoiceCallService
+{
+    private static readonly string[] EndPhrases =
+    [
+        "end meeting", "end the meeting", "that's all", "thats all",
+        "goodbye", "good bye", "finish", "complete the meeting", "hang up"
+    ];
+
+    private readonly IServiceScopeFactory _scopeFactory;
+    private readonly AzureCommunicationOptions _acs;
+    private readonly MicrosoftGraphOptions _graphOptions;
+    private readonly AzureSpeechOptions _speechOptions;
+    private readonly CallAudioCache _audioCache;
+    private readonly ISpeechService _speechService;
+    private readonly ILogger<MeetingVoiceCallService> _logger;
+    private readonly ConcurrentDictionary<Guid, CallRuntime> _runtimes = new();
+
+    /// <summary>
+    /// Graph call ids placed as 1:1 learner calls, where service-hosted media can capture
+    /// audio. True while the call is live, false once Graph reports it terminated. Keyed by
+    /// call id rather than meeting id so a restarted per-meeting runtime cannot lose the flag.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, bool> _twoWayCalls = new();
+
+    private readonly CallAutomationClient? _client;
+
+    public MeetingVoiceCallService(
+        IServiceScopeFactory scopeFactory,
+        IOptions<AzureCommunicationOptions> acs,
+        IOptions<MicrosoftGraphOptions> graphOptions,
+        IOptions<AzureSpeechOptions> speechOptions,
+        CallAudioCache audioCache,
+        ISpeechService speechService,
+        ILogger<MeetingVoiceCallService> logger)
+    {
+        _scopeFactory = scopeFactory;
+        _acs = acs.Value;
+        _graphOptions = graphOptions.Value;
+        _speechOptions = speechOptions.Value;
+        _audioCache = audioCache;
+        _speechService = speechService;
+        _logger = logger;
+        if (_acs.Enabled)
+        {
+            _client = new CallAutomationClient(_acs.ConnectionString);
+        }
+    }
+
+    public bool IsEnabled => _graphOptions.Enabled && !string.IsNullOrWhiteSpace(_graphOptions.ClientId);
+
+    public async Task<MeetingSchedule> ConnectAsync(
+        Guid meetingId,
+        bool force = false,
+        CancellationToken cancellationToken = default)
+    {
+        var callbackBase = RequireCallbackBaseUrl();
+
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<WaiCoachDbContext>();
+        var graph = scope.ServiceProvider.GetRequiredService<IGraphCalendarService>();
+        var sessions = scope.ServiceProvider.GetRequiredService<IPracticeSessionService>();
+
+        var meeting = await db.MeetingSchedules
+            .Include(m => m.User)
+            .Include(m => m.Scenario)
+            .SingleOrDefaultAsync(m => m.Id == meetingId, cancellationToken)
+            ?? throw new KeyNotFoundException();
+
+        if (string.Equals(meeting.Status, "Completed", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("This meeting is already completed.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(meeting.AcsCallConnectionId) && !force)
+        {
+            return meeting;
+        }
+
+        await DropPreviousCallAsync(db, meeting, cancellationToken);
+
+        if (!TeamsMeetingUrls.IsNativeTeamsJoinUrl(meeting.JoinUrl))
+        {
+            throw new InvalidOperationException(
+                "This meeting has no Microsoft Teams join link. Schedule a new meeting after Graph calendar is enabled.");
+        }
+
+        var organizerEmail = FirstEmail(meeting.User?.Email, meeting.AttendeeEmail);
+        if (string.IsNullOrWhiteSpace(organizerEmail))
+        {
+            throw new InvalidOperationException("The meeting participant needs a Microsoft 365 email.");
+        }
+
+        var joinInfo = await graph.GetOnlineMeetingJoinInfoAsync(
+            organizerEmail,
+            meeting.OnlineMeetingId,
+            meeting.JoinUrl,
+            cancellationToken);
+
+        if (!string.IsNullOrWhiteSpace(joinInfo.OnlineMeetingId))
+        {
+            meeting.OnlineMeetingId = joinInfo.OnlineMeetingId;
+            await graph.TryAllowEveryoneToBypassLobbyAsync(
+                organizerEmail,
+                joinInfo.OnlineMeetingId,
+                cancellationToken);
+        }
+
+        await EnsureSessionAsync(meeting, sessions, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+
+        var callback = $"{TrimBase(callbackBase)}/api/graph-calls/callback?meetingId={meeting.Id}";
+        var callId = await graph.JoinTeamsMeetingAsync(joinInfo, callback, cancellationToken);
+
+        meeting.AcsCallConnectionId = callId;
+        meeting.Status = "InProgress";
+        meeting.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+
+        _logger.LogInformation(
+            "WAI Coach joined Teams meeting {MeetingId} as Graph call {CallId}",
+            meeting.Id,
+            callId);
+
+        return meeting;
+    }
+
+    public async Task<MeetingSchedule> CallLearnerAsync(
+        Guid meetingId,
+        CancellationToken cancellationToken = default)
+    {
+        var callbackBase = RequireCallbackBaseUrl();
+
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<WaiCoachDbContext>();
+        var graph = scope.ServiceProvider.GetRequiredService<IGraphCalendarService>();
+        var sessions = scope.ServiceProvider.GetRequiredService<IPracticeSessionService>();
+
+        var meeting = await db.MeetingSchedules
+            .Include(m => m.User)
+            .Include(m => m.Scenario)
+            .SingleOrDefaultAsync(m => m.Id == meetingId, cancellationToken)
+            ?? throw new KeyNotFoundException();
+
+        if (string.Equals(meeting.Status, "Completed", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("This meeting is already completed.");
+        }
+
+        var learnerEmail = FirstEmail(meeting.User?.Email, meeting.AttendeeEmail);
+        if (string.IsNullOrWhiteSpace(learnerEmail))
+        {
+            throw new InvalidOperationException(
+                "The learner needs a Microsoft 365 email so Teams knows who to ring.");
+        }
+
+        var learnerObjectId = await graph.GetUserObjectIdByEmailAsync(learnerEmail, cancellationToken);
+
+        await EnsureSessionAsync(meeting, sessions, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        await DropPreviousCallAsync(db, meeting, cancellationToken);
+
+        // Set before placing the call so the very first playPrompt callback already
+        // knows this call may listen.
+        var runtime = _runtimes.GetOrAdd(meeting.Id, _ => new CallRuntime());
+        Interlocked.Exchange(ref runtime.TwoWayAudio, 1);
+
+        var callback = $"{TrimBase(callbackBase)}/api/graph-calls/callback?meetingId={meeting.Id}";
+
+        string callId;
+        try
+        {
+            callId = await graph.StartOneOnOneCallAsync(learnerObjectId, callback, cancellationToken);
+        }
+        catch
+        {
+            _runtimes.TryRemove(meeting.Id, out _);
+            throw;
+        }
+
+        _twoWayCalls[callId] = true;
+        meeting.AcsCallConnectionId = callId;
+        meeting.Status = "InProgress";
+        meeting.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+
+        _logger.LogInformation(
+            "WAI Coach is ringing {Email} for meeting {MeetingId} as Graph call {CallId} (two-way voice)",
+            learnerEmail,
+            meeting.Id,
+            callId);
+
+        return meeting;
+    }
+
+    public async Task HandleCallbackEventsAsync(
+        IEnumerable<CloudEvent> events,
+        CancellationToken cancellationToken = default)
+    {
+        if (_client is null)
+        {
+            return;
+        }
+
+        foreach (var cloudEvent in events)
+        {
+            CallAutomationEventBase parsed;
+            try
+            {
+                parsed = CallAutomationEventParser.Parse(cloudEvent);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Ignoring non-ACS cloud event {Type}", cloudEvent.Type);
+                continue;
+            }
+
+            var meetingId = TryParseMeetingId(parsed.OperationContext, parsed.CorrelationId);
+            if (meetingId is null)
+            {
+                continue;
+            }
+
+            switch (parsed)
+            {
+                case CallConnected:
+                    await OnCallConnectedAsync(meetingId.Value, parsed.CallConnectionId, cancellationToken);
+                    break;
+                case PlayCompleted:
+                    MarkPlaying(meetingId.Value, false);
+                    break;
+                case PlayFailed failed:
+                    _logger.LogWarning("Play failed for meeting {MeetingId}: {Result}", meetingId, failed.ResultInformation?.Message);
+                    MarkPlaying(meetingId.Value, false);
+                    break;
+                case CallDisconnected:
+                    await OnCallDisconnectedAsync(meetingId.Value, parsed.CallConnectionId, cancellationToken);
+                    break;
+            }
+        }
+    }
+
+    public async Task HandleGraphNotificationsAsync(
+        string json,
+        Guid? meetingId,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return;
+        }
+
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(json);
+        }
+        catch (JsonException ex)
+        {
+            _logger.LogWarning(ex, "Graph calling callback was not JSON.");
+            return;
+        }
+
+        using (doc)
+        {
+            if (!doc.RootElement.TryGetProperty("value", out var values)
+                || values.ValueKind != JsonValueKind.Array)
+            {
+                return;
+            }
+
+            foreach (var notification in values.EnumerateArray())
+            {
+                await HandleGraphNotificationAsync(notification, meetingId, cancellationToken);
+            }
+        }
+    }
+
+    public async Task SpeakForSessionAsync(
+        Guid sessionId,
+        string text,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<WaiCoachDbContext>();
+
+        var meeting = await db.MeetingSchedules
+            .AsNoTracking()
+            .Where(m => m.SessionId == sessionId
+                && m.AcsCallConnectionId != null
+                && m.Status != "Completed")
+            .Select(m => new { m.Id, CallId = m.AcsCallConnectionId! })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (meeting is null)
+        {
+            return;
+        }
+
+        await PlayGraphPromptAsync(meeting.Id, meeting.CallId, text, cancellationToken);
+    }
+
+    public async Task HandleMediaAudioAsync(
+        Guid meetingId,
+        byte[] pcm,
+        CancellationToken cancellationToken = default)
+    {
+        var runtime = _runtimes.GetOrAdd(meetingId, _ => new CallRuntime());
+        if (runtime.Speech is null)
+        {
+            if (string.IsNullOrWhiteSpace(_speechOptions.SubscriptionKey))
+            {
+                return;
+            }
+
+            var speech = new StreamingSpeechSession(_speechOptions, _logger);
+            if (Interlocked.CompareExchange(ref runtime.Speech, speech, null) is null)
+            {
+                speech.SpeechRecognized += text =>
+                {
+                    _ = Task.Run(() => HandleRecognizedAsync(meetingId, text), CancellationToken.None);
+                };
+                await speech.StartAsync();
+            }
+            else
+            {
+                await speech.DisposeAsync();
+            }
+        }
+
+        runtime.Speech?.WritePcm(pcm);
+        await Task.CompletedTask;
+    }
+
+    public async Task TryConnectDueMeetingsAsync(CancellationToken cancellationToken = default)
+    {
+        if (!IsEnabled)
+        {
+            return;
+        }
+
+        var callbackBase = ResolveCallbackBaseUrl();
+        if (string.IsNullOrWhiteSpace(callbackBase))
+        {
+            return;
+        }
+
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<WaiCoachDbContext>();
+        var now = DateTime.UtcNow;
+        var from = now.AddMinutes(-_acs.JoinWindowMinutes);
+        var to = now.AddMinutes(_acs.JoinLeadMinutes);
+
+        var due = await db.MeetingSchedules
+            .AsNoTracking()
+            .Where(m => m.Status != "Completed"
+                && m.AcsCallConnectionId == null
+                && m.JoinUrl != null
+                && (m.JoinUrl.Contains("teams.microsoft.com") || m.JoinUrl.Contains("teams.live.com"))
+                && m.ScheduledAt >= from
+                && m.ScheduledAt <= to)
+            .Select(m => m.Id)
+            .ToListAsync(cancellationToken);
+
+        foreach (var id in due)
+        {
+            try
+            {
+                await ConnectAsync(id, force: false, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Automatic AI call failed for meeting {MeetingId}", id);
+            }
+        }
+    }
+
+    private async Task OnCallConnectedAsync(
+        Guid meetingId,
+        string? connectionId,
+        CancellationToken cancellationToken)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<WaiCoachDbContext>();
+        var sessions = scope.ServiceProvider.GetRequiredService<IPracticeSessionService>();
+
+        var meeting = await db.MeetingSchedules
+            .Include(m => m.Scenario)
+            .Include(m => m.PracticeSession)
+                .ThenInclude(s => s!.Messages)
+            .SingleOrDefaultAsync(m => m.Id == meetingId, cancellationToken);
+
+        if (meeting is null)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(connectionId))
+        {
+            meeting.AcsCallConnectionId = connectionId;
+        }
+
+        await EnsureSessionAsync(meeting, sessions, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task OnCallDisconnectedAsync(
+        Guid meetingId,
+        string? callId,
+        CancellationToken cancellationToken)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<WaiCoachDbContext>();
+        var sessions = scope.ServiceProvider.GetRequiredService<IPracticeSessionService>();
+        var feedbackNotifier = scope.ServiceProvider.GetRequiredService<ITeamsFeedbackNotifier>();
+
+        var meeting = await db.MeetingSchedules
+            .Include(m => m.User)
+            .Include(m => m.PracticeSession)
+                .ThenInclude(s => s!.Messages)
+            .Include(m => m.PracticeSession)
+                .ThenInclude(s => s!.Feedback)
+            .Include(m => m.PracticeSession)
+                .ThenInclude(s => s!.Scenario)
+            .SingleOrDefaultAsync(m => m.Id == meetingId, cancellationToken);
+
+        if (meeting is null || string.Equals(meeting.Status, "Completed", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(callId)
+            && !string.Equals(meeting.AcsCallConnectionId, callId, StringComparison.Ordinal))
+        {
+            _logger.LogInformation(
+                "Ignoring terminate for replaced call {CallId} on meeting {MeetingId}",
+                callId,
+                meetingId);
+            return;
+        }
+
+        if (_runtimes.TryRemove(meetingId, out var runtime) && runtime.Speech is not null)
+        {
+            await runtime.Speech.DisposeAsync();
+        }
+
+        meeting.AcsCallConnectionId = null;
+        meeting.UpdatedAt = DateTime.UtcNow;
+
+        var session = meeting.PracticeSession;
+        WaiCoach.Api.DTOs.FeedbackDto? generatedFeedback = null;
+        if (session is not null && session.Feedback is null && session.Messages.Any(m => m.SenderType == "User"))
+        {
+            try
+            {
+                generatedFeedback = await sessions.CompleteWithFeedbackAsync(session, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Feedback failed after voice call for meeting {MeetingId}", meetingId);
+                session.Status = "Completed";
+                session.EndedAt = DateTime.UtcNow;
+            }
+        }
+        else if (session is not null && session.Feedback is null)
+        {
+            session.Status = "Completed";
+            session.EndedAt = DateTime.UtcNow;
+        }
+
+        meeting.Status = "Completed";
+        await db.SaveChangesAsync(cancellationToken);
+
+        if (generatedFeedback is not null)
+        {
+            try
+            {
+                await feedbackNotifier.SendAsync(meeting.User.Email, generatedFeedback, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                // Feedback remains available in the application even if Teams delivery fails.
+                _logger.LogWarning(
+                    ex,
+                    "Feedback was saved but could not be posted to Teams chat for meeting {MeetingId}",
+                    meetingId);
+            }
+        }
+    }
+
+    private async Task HandleRecognizedAsync(Guid meetingId, string text)
+    {
+        var runtime = _runtimes.GetOrAdd(meetingId, _ => new CallRuntime());
+        if (runtime.Speech?.IsPlaying == true)
+        {
+            return;
+        }
+
+        if (Interlocked.Exchange(ref runtime.Busy, 1) == 1)
+        {
+            return;
+        }
+
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<WaiCoachDbContext>();
+            var sessions = scope.ServiceProvider.GetRequiredService<IPracticeSessionService>();
+
+            var meeting = await db.MeetingSchedules
+                .Include(m => m.Scenario)
+                .Include(m => m.PracticeSession)
+                    .ThenInclude(s => s!.Messages)
+                .SingleOrDefaultAsync(m => m.Id == meetingId);
+
+            if (meeting?.PracticeSession is null || string.IsNullOrWhiteSpace(meeting.AcsCallConnectionId))
+            {
+                return;
+            }
+
+            if (IsEndPhrase(text))
+            {
+                await HangUpMeetingCallAsync(meeting.AcsCallConnectionId, cancellationToken: CancellationToken.None);
+                return;
+            }
+
+            var (_, ai) = await sessions.ReplyToUserAsync(meeting.PracticeSession, text);
+            await db.SaveChangesAsync();
+            await PlayAsync(meeting.Id, meeting.AcsCallConnectionId, ai.Message, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to handle spoken turn for meeting {MeetingId}", meetingId);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref runtime.Busy, 0);
+        }
+    }
+
+    private async Task PlayAsync(
+        Guid meetingId,
+        string connectionId,
+        string text,
+        CancellationToken cancellationToken)
+    {
+        if (_client is null || string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        MarkPlaying(meetingId, true);
+        var media = _client.GetCallConnection(connectionId).GetCallMedia();
+
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(_acs.CognitiveServicesEndpoint))
+            {
+                var source = new TextSource(text)
+                {
+                    VoiceName = _speechOptions.VoiceName
+                };
+                await media.PlayToAllAsync(source, cancellationToken);
+                return;
+            }
+
+            var audio = await _speechService.TextToSpeechAsync(text, cancellationToken);
+            var id = _audioCache.Store(audio, "audio/mpeg");
+            var fileUri = new Uri($"{TrimBase(_acs.CallbackBaseUrl)}/api/calls/audio/{id}");
+            await media.PlayToAllAsync(new FileSource(fileUri), cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to play AI audio for meeting {MeetingId}", meetingId);
+            MarkPlaying(meetingId, false);
+        }
+    }
+
+    private void MarkPlaying(Guid meetingId, bool playing)
+    {
+        var runtime = _runtimes.GetOrAdd(meetingId, _ => new CallRuntime());
+        if (runtime.Speech is not null)
+        {
+            runtime.Speech.IsPlaying = playing;
+        }
+    }
+
+    private async Task HandleGraphNotificationAsync(
+        JsonElement notification,
+        Guid? meetingId,
+        CancellationToken cancellationToken)
+    {
+        var resourceUrl = ReadString(notification, "resourceUrl") ?? ReadString(notification, "resource");
+        var callId = ExtractCallId(resourceUrl);
+        if (!notification.TryGetProperty("resourceData", out var data)
+            || data.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        var odataType = ReadString(data, "@odata.type") ?? string.Empty;
+        var state = ReadString(data, "state");
+        var status = ReadString(data, "status");
+        var clientContext = ReadString(data, "clientContext");
+        var resolvedMeetingId = meetingId
+            ?? TryParseMeetingId(clientContext, null)
+            ?? await FindMeetingIdByCallAsync(callId, cancellationToken);
+
+        if (odataType.Contains("call", StringComparison.OrdinalIgnoreCase)
+            && !odataType.Contains("Operation", StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.Equals(state, "established", StringComparison.OrdinalIgnoreCase)
+                && resolvedMeetingId is not null
+                && !string.IsNullOrWhiteSpace(callId))
+            {
+                await OnCallConnectedAsync(resolvedMeetingId.Value, callId, cancellationToken);
+                await PlayGraphOpeningAsync(resolvedMeetingId.Value, callId, cancellationToken);
+            }
+            else if (string.Equals(state, "terminated", StringComparison.OrdinalIgnoreCase)
+                && resolvedMeetingId is not null)
+            {
+                if (!string.IsNullOrWhiteSpace(callId) && _twoWayCalls.ContainsKey(callId))
+                {
+                    _twoWayCalls[callId] = false;
+                }
+
+                await OnCallDisconnectedAsync(resolvedMeetingId.Value, callId, cancellationToken);
+            }
+
+            return;
+        }
+
+        if (resolvedMeetingId is null || string.IsNullOrWhiteSpace(callId))
+        {
+            return;
+        }
+
+        if (odataType.Contains("playPromptOperation", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase))
+        {
+            MarkPlaying(resolvedMeetingId.Value, false);
+            await StartGraphListenAsync(resolvedMeetingId.Value, callId, cancellationToken);
+            return;
+        }
+
+        if (odataType.Contains("recordOperation", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase))
+        {
+            var location = ReadString(data, "recordingLocation");
+            var accessToken = ReadString(data, "recordingAccessToken");
+            await HandleGraphRecordingAsync(
+                resolvedMeetingId.Value,
+                callId,
+                location,
+                accessToken,
+                cancellationToken);
+        }
+    }
+
+    private async Task PlayGraphOpeningAsync(
+        Guid meetingId,
+        string callId,
+        CancellationToken cancellationToken)
+    {
+        var runtime = _runtimes.GetOrAdd(meetingId, _ => new CallRuntime());
+        if (Interlocked.Exchange(ref runtime.OpeningPlayed, 1) == 1)
+        {
+            return;
+        }
+
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<WaiCoachDbContext>();
+        var meeting = await db.MeetingSchedules
+            .Include(m => m.PracticeSession)
+                .ThenInclude(s => s!.Messages)
+            .SingleOrDefaultAsync(m => m.Id == meetingId, cancellationToken);
+
+        var opening = meeting?.PracticeSession?.Messages
+            .Where(m => m.SenderType == "AI")
+            .OrderBy(m => m.CreatedAt)
+            .Select(m => m.Message)
+            .LastOrDefault();
+
+        if (string.IsNullOrWhiteSpace(opening))
+        {
+            await StartGraphListenAsync(meetingId, callId, cancellationToken);
+            return;
+        }
+
+        await PlayGraphPromptAsync(meetingId, callId, opening, cancellationToken);
+    }
+
+    private async Task PlayGraphPromptAsync(
+        Guid meetingId,
+        string callId,
+        string text,
+        CancellationToken cancellationToken)
+    {
+        var callbackBase = ResolveCallbackBaseUrl();
+        if (string.IsNullOrWhiteSpace(callbackBase) || string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_speechOptions.SubscriptionKey))
+        {
+            _logger.LogInformation("Azure Speech is not configured; AI joined the meeting without voice.");
+            return;
+        }
+
+        try
+        {
+            MarkPlaying(meetingId, true);
+            var audio = await _speechService.TextToSpeechWavAsync(text, cancellationToken);
+            var id = _audioCache.Store(audio, "audio/wav");
+            var mediaUri = $"{TrimBase(callbackBase)}/api/calls/audio/{id}";
+
+            using var scope = _scopeFactory.CreateScope();
+            var graph = scope.ServiceProvider.GetRequiredService<IGraphCalendarService>();
+            await graph.PlayCallPromptAsync(callId, mediaUri, meetingId.ToString(), cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            MarkPlaying(meetingId, false);
+
+            if (IsCallGone(ex))
+            {
+                _logger.LogInformation(
+                    "Call {CallId} for meeting {MeetingId} ended before the coach could speak its reply.",
+                    callId,
+                    meetingId);
+                return;
+            }
+
+            _logger.LogError(ex, "Graph playPrompt failed for meeting {MeetingId}", meetingId);
+            await StartGraphListenAsync(meetingId, callId, cancellationToken);
+        }
+    }
+
+    private async Task StartGraphListenAsync(
+        Guid meetingId,
+        string callId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(_speechOptions.SubscriptionKey))
+        {
+            return;
+        }
+
+        if (_twoWayCalls.TryGetValue(callId, out var callIsLive))
+        {
+            if (!callIsLive)
+            {
+                _logger.LogInformation(
+                    "Call {CallId} for meeting {MeetingId} has ended; not listening again.",
+                    callId,
+                    meetingId);
+                return;
+            }
+        }
+        else if (!_graphOptions.EnableMeetingAudioCapture)
+        {
+            var once = _runtimes.GetOrAdd(meetingId, _ => new CallRuntime());
+            if (Interlocked.Exchange(ref once.ListenSkipLogged, 1) == 0)
+            {
+                _logger.LogInformation(
+                    "Meeting {MeetingId} stays one-way: the coach speaks, but Graph cannot capture meeting audio " +
+                    "without app-hosted media. Learners reply from the WAI Coach chat or voice page.",
+                    meetingId);
+            }
+
+            return;
+        }
+
+        var runtime = _runtimes.GetOrAdd(meetingId, _ => new CallRuntime());
+        if (Interlocked.Exchange(ref runtime.Listening, 1) == 1)
+        {
+            return;
+        }
+
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var graph = scope.ServiceProvider.GetRequiredService<IGraphCalendarService>();
+            await graph.StartCallRecordingAsync(callId, meetingId.ToString(), cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            Interlocked.Exchange(ref runtime.Listening, 0);
+
+            if (IsCallGone(ex))
+            {
+                _logger.LogInformation("Call {CallId} ended before the coach could listen again.", callId);
+                return;
+            }
+
+            _logger.LogWarning(
+                ex,
+                "Graph recordResponse failed for meeting {MeetingId}. The AI is still in the meeting roster.",
+                meetingId);
+        }
+    }
+
+    private async Task HandleGraphRecordingAsync(
+        Guid meetingId,
+        string callId,
+        string? location,
+        string? accessToken,
+        CancellationToken cancellationToken)
+    {
+        var runtime = _runtimes.GetOrAdd(meetingId, _ => new CallRuntime());
+        Interlocked.Exchange(ref runtime.Listening, 0);
+
+        if (string.IsNullOrWhiteSpace(location))
+        {
+            await StartGraphListenAsync(meetingId, callId, cancellationToken);
+            return;
+        }
+
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var graph = scope.ServiceProvider.GetRequiredService<IGraphCalendarService>();
+            var audio = await graph.DownloadRecordingAsync(location, accessToken, cancellationToken);
+            if (audio is null || audio.Length == 0)
+            {
+                await StartGraphListenAsync(meetingId, callId, cancellationToken);
+                return;
+            }
+
+            _logger.LogInformation(
+                "Recorded {Bytes} bytes from meeting {MeetingId}: {Shape}",
+                audio.Length,
+                meetingId,
+                DescribeAudio(audio));
+
+            string text;
+            try
+            {
+                text = await _speechService.SpeechToTextAsync(audio, "audio/wav", cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Could not transcribe the learner's audio for meeting {MeetingId}. Saved copy: {Path}",
+                    meetingId,
+                    SaveRecordingForDiagnostics(meetingId, audio));
+                await StartGraphListenAsync(meetingId, callId, cancellationToken);
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                await StartGraphListenAsync(meetingId, callId, cancellationToken);
+                return;
+            }
+
+            _logger.LogInformation("Learner said: {Text}", text);
+            await HandleGraphSpokenTurnAsync(meetingId, callId, text, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not handle the recorded audio for meeting {MeetingId}", meetingId);
+            await StartGraphListenAsync(meetingId, callId, cancellationToken);
+        }
+    }
+
+    private async Task HandleGraphSpokenTurnAsync(
+        Guid meetingId,
+        string callId,
+        string text,
+        CancellationToken cancellationToken)
+    {
+        var runtime = _runtimes.GetOrAdd(meetingId, _ => new CallRuntime());
+        if (Interlocked.Exchange(ref runtime.Busy, 1) == 1)
+        {
+            return;
+        }
+
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<WaiCoachDbContext>();
+            var sessions = scope.ServiceProvider.GetRequiredService<IPracticeSessionService>();
+
+            var meeting = await db.MeetingSchedules
+                .Include(m => m.Scenario)
+                .Include(m => m.PracticeSession)
+                    .ThenInclude(s => s!.Messages)
+                .SingleOrDefaultAsync(m => m.Id == meetingId, cancellationToken);
+
+            if (meeting?.PracticeSession is null)
+            {
+                return;
+            }
+
+            if (IsEndPhrase(text))
+            {
+                await HangUpMeetingCallAsync(callId, cancellationToken);
+                return;
+            }
+
+            var (_, ai) = await sessions.ReplyToUserAsync(meeting.PracticeSession, text);
+            await db.SaveChangesAsync(cancellationToken);
+            await PlayGraphPromptAsync(meeting.Id, callId, ai.Message, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed Graph spoken turn for meeting {MeetingId}", meetingId);
+            await StartGraphListenAsync(meetingId, callId, cancellationToken);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref runtime.Busy, 0);
+        }
+    }
+
+    private async Task HangUpMeetingCallAsync(string? callId, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(callId))
+        {
+            return;
+        }
+
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var graph = scope.ServiceProvider.GetRequiredService<IGraphCalendarService>();
+            await graph.HangUpCallAsync(callId, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Graph hang up failed for call {CallId}", callId);
+        }
+
+        if (_client is not null)
+        {
+            try
+            {
+                await _client.GetCallConnection(callId).HangUpAsync(true);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "ACS hang up skipped for call {CallId}", callId);
+            }
+        }
+    }
+
+    private async Task<Guid?> FindMeetingIdByCallAsync(string? callId, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(callId))
+        {
+            return null;
+        }
+
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<WaiCoachDbContext>();
+        return await db.MeetingSchedules
+            .AsNoTracking()
+            .Where(m => m.AcsCallConnectionId == callId)
+            .Select(m => (Guid?)m.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    private string RequireCallbackBaseUrl()
+    {
+        if (!_graphOptions.Enabled)
+        {
+            throw new InvalidOperationException(
+                "Microsoft Graph is disabled. Set MicrosoftGraph:Enabled to true so the AI can call into Teams.");
+        }
+
+        var callbackBase = ResolveCallbackBaseUrl();
+        if (string.IsNullOrWhiteSpace(callbackBase))
+        {
+            throw new InvalidOperationException(
+                "Set MicrosoftGraph:CallbackBaseUrl (or AzureCommunication:CallbackBaseUrl) to a public HTTPS tunnel " +
+                "that forwards to the API (ngrok http 5288). Graph uses it to tell us when the AI has joined.");
+        }
+
+        return callbackBase;
+    }
+
+    /// <summary>
+    /// Clears the stored call id before hanging up, so the terminate callback for the old
+    /// call no longer matches the meeting and cannot complete it while we start a new call.
+    /// </summary>
+    private async Task DropPreviousCallAsync(
+        WaiCoachDbContext db,
+        MeetingSchedule meeting,
+        CancellationToken cancellationToken)
+    {
+        var previousCallId = meeting.AcsCallConnectionId;
+        if (string.IsNullOrWhiteSpace(previousCallId))
+        {
+            return;
+        }
+
+        meeting.AcsCallConnectionId = null;
+        await db.SaveChangesAsync(cancellationToken);
+
+        if (_runtimes.TryRemove(meeting.Id, out var runtime) && runtime.Speech is not null)
+        {
+            await runtime.Speech.DisposeAsync();
+        }
+
+        await HangUpMeetingCallAsync(previousCallId, cancellationToken);
+    }
+
+    private string? ResolveCallbackBaseUrl()
+    {
+        var candidate = FirstEmail(_graphOptions.CallbackBaseUrl, _acs.CallbackBaseUrl);
+        if (string.IsNullOrWhiteSpace(candidate)
+            || candidate.Contains("abc123", StringComparison.OrdinalIgnoreCase)
+            || candidate.Contains("your-public", StringComparison.OrdinalIgnoreCase)
+            || candidate.Contains("localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return candidate;
+    }
+
+    /// <summary>
+    /// Names the container Graph handed us and, for RIFF/WAVE, its sample format. A recording
+    /// that is not 16 kHz 16-bit mono PCM will not transcribe.
+    /// </summary>
+    private static string DescribeAudio(byte[] audio)
+    {
+        if (audio.Length >= 44
+            && audio[0] == (byte)'R' && audio[1] == (byte)'I'
+            && audio[2] == (byte)'F' && audio[3] == (byte)'F')
+        {
+            var channels = BitConverter.ToUInt16(audio, 22);
+            var sampleRate = BitConverter.ToUInt32(audio, 24);
+            var bits = BitConverter.ToUInt16(audio, 34);
+            return $"RIFF/WAVE {sampleRate}Hz {bits}-bit {channels}ch";
+        }
+
+        var head = string.Join(' ', audio.Take(8).Select(b => b.ToString("X2")));
+        return $"unknown container, first bytes {head}";
+    }
+
+    private string SaveRecordingForDiagnostics(Guid meetingId, byte[] audio)
+    {
+        try
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "waicoach-recordings");
+            Directory.CreateDirectory(directory);
+            var path = Path.Combine(
+                directory,
+                $"{meetingId:N}-{DateTime.UtcNow:yyyyMMdd-HHmmss}.bin");
+            File.WriteAllBytes(path, audio);
+            return path;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not save the recording for diagnostics.");
+            return "(not saved)";
+        }
+    }
+
+    private static bool IsCallGone(Exception ex)
+        => ex.Message.Contains("Call not found", StringComparison.OrdinalIgnoreCase)
+            || ex.Message.Contains("8522", StringComparison.Ordinal);
+
+    private static string? ExtractCallId(string? resourceUrl)
+    {
+        if (string.IsNullOrWhiteSpace(resourceUrl))
+        {
+            return null;
+        }
+
+        var match = Regex.Match(resourceUrl, @"calls/([^/]+)", RegexOptions.IgnoreCase);
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
+    private static string? ReadString(JsonElement element, string name)
+        => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    private static async Task EnsureSessionAsync(
+        MeetingSchedule meeting,
+        IPracticeSessionService sessions,
+        CancellationToken cancellationToken)
+    {
+        if (meeting.SessionId is not null)
+        {
+            return;
+        }
+
+        var session = await sessions.CreateWithOpeningAsync(meeting.UserId, meeting.Scenario, cancellationToken);
+        meeting.SessionId = session.Id;
+        meeting.Status = "InProgress";
+        meeting.UpdatedAt = DateTime.UtcNow;
+        meeting.PracticeSession = session;
+    }
+
+    private static Guid? TryParseMeetingId(string? operationContext, string? correlationId)
+    {
+        if (Guid.TryParse(operationContext, out var fromContext))
+        {
+            return fromContext;
+        }
+
+        return Guid.TryParse(correlationId, out var fromCorrelation) ? fromCorrelation : null;
+    }
+
+    private static bool IsEndPhrase(string text)
+    {
+        var value = text.Trim().ToLowerInvariant();
+        return EndPhrases.Any(p => value.Contains(p, StringComparison.Ordinal));
+    }
+
+    private static string? FirstEmail(params string?[] values)
+        => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim();
+
+    private static string TrimBase(string url) => url.TrimEnd('/');
+
+    private static Uri ToWebSocketUri(string httpsUrl)
+    {
+        var uri = new Uri(httpsUrl);
+        var builder = new UriBuilder(uri)
+        {
+            Scheme = uri.Scheme == Uri.UriSchemeHttps ? "wss" : "ws"
+        };
+        return builder.Uri;
+    }
+
+    private sealed class CallRuntime
+    {
+        public StreamingSpeechSession? Speech;
+        public int Busy;
+        public int OpeningPlayed;
+        public int Listening;
+        public int ListenSkipLogged;
+        public int TwoWayAudio;
+    }
+}

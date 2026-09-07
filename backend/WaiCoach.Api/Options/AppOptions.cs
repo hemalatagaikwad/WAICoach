@@ -30,8 +30,7 @@ public class AppOptions
     }
 
     /// <summary>
-    /// Same Teams personal-tab deep link as the website "Open in Teams" button.
-    /// Opens the Teams app on the WAI Coach Chat / Voice page — not a Teams call.
+    /// Fallback WAI Coach tab link when Graph did not return a Teams meeting join URL.
     /// </summary>
     public string BuildMeetingJoinUrl(Guid meetingId)
     {
@@ -61,5 +60,25 @@ public class AppOptions
         }
 
         return httpsUrl;
+    }
+
+    public string BuildFeedbackUrl(Guid sessionId)
+    {
+        var baseUrl = string.IsNullOrWhiteSpace(TeamsTabBaseUrl)
+            ? PublicBaseUrl.TrimEnd('/')
+            : TeamsTabBaseUrl.TrimEnd('/');
+        var webUrl = $"{baseUrl}/teams/feedback/{sessionId}";
+
+        if (string.IsNullOrWhiteSpace(TeamsAppId))
+        {
+            return webUrl;
+        }
+
+        var entityId = string.IsNullOrWhiteSpace(TeamsTabEntityId) ? "voicePractice" : TeamsTabEntityId.Trim();
+        var query = string.Join("&",
+            $"webUrl={Uri.EscapeDataString(webUrl)}",
+            $"label={Uri.EscapeDataString("View WAI Coach feedback")}",
+            $"context={Uri.EscapeDataString(System.Text.Json.JsonSerializer.Serialize(new { subEntityId = sessionId.ToString() }))}");
+        return $"https://teams.microsoft.com/l/entity/{TeamsAppId.Trim()}/{entityId}?{query}";
     }
 }

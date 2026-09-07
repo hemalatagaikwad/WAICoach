@@ -51,6 +51,16 @@ export async function completeMeeting(id: string): Promise<MeetingSchedule> {
   return data
 }
 
+export async function connectMeetingAi(id: string): Promise<MeetingSchedule> {
+  const { data } = await apiClient.post<MeetingSchedule>(`/api/meetings/${id}/connect-ai`)
+  return data
+}
+
+export async function callMeetingLearner(id: string): Promise<MeetingSchedule> {
+  const { data } = await apiClient.post<MeetingSchedule>(`/api/meetings/${id}/call-learner`)
+  return data
+}
+
 export async function getScenarios(): Promise<Scenario[]> {
   const { data } = await apiClient.get<Scenario[]>('/api/scenarios')
   return data

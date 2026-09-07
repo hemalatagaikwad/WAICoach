@@ -16,6 +16,8 @@ public class MeetingSchedulesController : ControllerBase
     private readonly WaiCoachDbContext _db;
     private readonly IGraphCalendarService _calendarService;
     private readonly IPracticeSessionService _practiceSessionService;
+    private readonly IMeetingVoiceCallService _voiceCallService;
+    private readonly ITeamsFeedbackNotifier _feedbackNotifier;
     private readonly AppOptions _appOptions;
     private readonly ILogger<MeetingSchedulesController> _logger;
 
@@ -23,12 +25,16 @@ public class MeetingSchedulesController : ControllerBase
         WaiCoachDbContext db,
         IGraphCalendarService calendarService,
         IPracticeSessionService practiceSessionService,
+        IMeetingVoiceCallService voiceCallService,
+        ITeamsFeedbackNotifier feedbackNotifier,
         IOptions<AppOptions> appOptions,
         ILogger<MeetingSchedulesController> logger)
     {
         _db = db;
         _calendarService = calendarService;
         _practiceSessionService = practiceSessionService;
+        _voiceCallService = voiceCallService;
+        _feedbackNotifier = feedbackNotifier;
         _appOptions = appOptions.Value;
         _logger = logger;
     }
@@ -55,7 +61,7 @@ public class MeetingSchedulesController : ControllerBase
             .OrderByDescending(x => x.ScheduledAt)
             .ToListAsync(cancellationToken);
 
-        return Ok(meetings.Select(MapToDto).ToList());
+        return Ok(meetings.Select(m => MeetingScheduleMapper.ToDto(m, _appOptions)).ToList());
     }
 
     [HttpGet("active")]
@@ -77,7 +83,7 @@ public class MeetingSchedulesController : ControllerBase
             return NotFound(new { message = "No active meeting was found." });
         }
 
-        return Ok(MapToDto(meeting));
+        return Ok(MeetingScheduleMapper.ToDto(meeting, _appOptions));
     }
 
     [HttpPost]
@@ -112,8 +118,7 @@ public class MeetingSchedulesController : ControllerBase
             UserId = request.UserId,
             AttendeeEmail = request.AttendeeEmail?.Trim(),
             Status = "Scheduled",
-            CreatedAt = DateTime.UtcNow,
-            JoinUrl = _appOptions.BuildMeetingJoinUrl(meetingId)
+            CreatedAt = DateTime.UtcNow
         };
 
         if (!string.IsNullOrEmpty(user.Email))
@@ -132,10 +137,16 @@ public class MeetingSchedulesController : ControllerBase
                     cancellationToken);
 
                 meeting.CalendarEventId = calendar.EventId;
+                meeting.OnlineMeetingId = calendar.OnlineMeetingId;
+                if (TeamsMeetingUrls.IsNativeTeamsJoinUrl(calendar.JoinUrl))
+                {
+                    meeting.JoinUrl = calendar.JoinUrl;
+                }
+
                 if (!string.IsNullOrEmpty(calendar.EventId))
                 {
                     _logger.LogInformation(
-                        "Created calendar event {CalendarEventId} for meeting {MeetingId}",
+                        "Created Teams online meeting {CalendarEventId} for meeting {MeetingId}",
                         calendar.EventId,
                         meeting.Id);
                 }
@@ -146,11 +157,13 @@ public class MeetingSchedulesController : ControllerBase
             }
         }
 
+        meeting.JoinUrl ??= _appOptions.BuildMeetingJoinUrl(meeting.Id);
+
         _db.MeetingSchedules.Add(meeting);
         await _db.SaveChangesAsync(cancellationToken);
 
         var loaded = await LoadMeetingAsync(meeting.Id, cancellationToken);
-        return CreatedAtAction(nameof(GetById), new { id = meeting.Id }, MapToDto(loaded!));
+        return CreatedAtAction(nameof(GetById), new { id = meeting.Id }, MeetingScheduleMapper.ToDto(loaded!, _appOptions));
     }
 
     [HttpGet("{id:guid}")]
@@ -162,7 +175,7 @@ public class MeetingSchedulesController : ControllerBase
             return NotFound(new { message = "Meeting not found." });
         }
 
-        return Ok(MapToDto(meeting));
+        return Ok(MeetingScheduleMapper.ToDto(meeting, _appOptions));
     }
 
     /// <summary>
@@ -192,7 +205,7 @@ public class MeetingSchedulesController : ControllerBase
 
         if (string.Equals(meeting.Status, "Completed", StringComparison.OrdinalIgnoreCase))
         {
-            return Ok(MapToDto(meeting));
+            return Ok(MeetingScheduleMapper.ToDto(meeting, _appOptions));
         }
 
         try
@@ -207,7 +220,7 @@ public class MeetingSchedulesController : ControllerBase
 
         await _db.SaveChangesAsync(cancellationToken);
         var updated = await LoadMeetingAsync(meeting.Id, cancellationToken);
-        return Ok(MapToDto(updated!));
+        return Ok(MeetingScheduleMapper.ToDto(updated!, _appOptions));
     }
 
     [HttpPost("{id:guid}/start")]
@@ -235,7 +248,7 @@ public class MeetingSchedulesController : ControllerBase
 
         await _db.SaveChangesAsync(cancellationToken);
         var updated = await LoadMeetingAsync(meeting.Id, cancellationToken);
-        return Ok(MapToDto(updated!));
+        return Ok(MeetingScheduleMapper.ToDto(updated!, _appOptions));
     }
 
     [HttpPost("{id:guid}/complete")]
@@ -262,11 +275,12 @@ public class MeetingSchedulesController : ControllerBase
             .Include(s => s.Feedback)
             .SingleOrDefaultAsync(x => x.Id == meeting.SessionId, cancellationToken);
 
+        FeedbackDto? generatedFeedback = null;
         if (session is not null && session.Feedback is null && session.Messages.Any(m => m.SenderType == "User"))
         {
             try
             {
-                await _practiceSessionService.CompleteWithFeedbackAsync(session, cancellationToken);
+                generatedFeedback = await _practiceSessionService.CompleteWithFeedbackAsync(session, cancellationToken);
             }
             catch (ClaudeApiException ex)
             {
@@ -284,8 +298,70 @@ public class MeetingSchedulesController : ControllerBase
         meeting.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync(cancellationToken);
 
+        if (generatedFeedback is not null)
+        {
+            try
+            {
+                await _feedbackNotifier.SendAsync(meeting.User.Email, generatedFeedback, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Feedback was saved but could not be posted to Teams chat for meeting {MeetingId}",
+                    meeting.Id);
+            }
+        }
+
         var updated = await LoadMeetingAsync(meeting.Id, cancellationToken);
-        return Ok(MapToDto(updated!));
+        return Ok(MeetingScheduleMapper.ToDto(updated!, _appOptions));
+    }
+
+    /// <summary>
+    /// Joins the scheduled Teams meeting as the WAI Coach calling bot.
+    /// </summary>
+    [HttpPost("{id:guid}/connect-ai")]
+    public async Task<ActionResult<MeetingScheduleDto>> ConnectAi(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var meeting = await _voiceCallService.ConnectAsync(id, force: true, cancellationToken);
+            return Ok(MeetingScheduleMapper.ToDto(meeting, _appOptions));
+        }
+        catch (KeyNotFoundException)
+        {
+            return NotFound(new { message = "Meeting not found." });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// Rings the learner in Teams as a 1:1 call. A peer-to-peer call lets the coach hear the
+    /// learner, so the conversation is two-way voice instead of the meeting's one-way audio.
+    /// </summary>
+    [HttpPost("{id:guid}/call-learner")]
+    public async Task<ActionResult<MeetingScheduleDto>> CallLearner(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var meeting = await _voiceCallService.CallLearnerAsync(id, cancellationToken);
+            return Ok(MeetingScheduleMapper.ToDto(meeting, _appOptions));
+        }
+        catch (KeyNotFoundException)
+        {
+            return NotFound(new { message = "Meeting not found." });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
     }
 
     private async Task EnsureCoachingSessionAsync(MeetingSchedule meeting, CancellationToken cancellationToken)
@@ -325,32 +401,5 @@ public class MeetingSchedulesController : ControllerBase
             .Include(x => x.PracticeSession)
                 .ThenInclude(s => s!.Feedback)
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
-    }
-
-    private MeetingScheduleDto MapToDto(MeetingSchedule schedule)
-    {
-        var sessionCompleted = schedule.PracticeSession is not null
-            && string.Equals(schedule.PracticeSession.Status, "Completed", StringComparison.OrdinalIgnoreCase);
-        var hasFeedback = schedule.PracticeSession?.Feedback is not null;
-
-        return new MeetingScheduleDto
-        {
-            Id = schedule.Id,
-            Title = schedule.Title,
-            ScheduledAt = schedule.ScheduledAt,
-            ScenarioId = schedule.ScenarioId,
-            ScenarioName = schedule.Scenario?.Name ?? string.Empty,
-            UserId = schedule.UserId,
-            UserName = schedule.User?.Name ?? string.Empty,
-            AttendeeEmail = schedule.AttendeeEmail,
-            Status = sessionCompleted ? "Completed" : schedule.Status,
-            SessionId = schedule.SessionId,
-            HasFeedback = hasFeedback,
-            CalendarEventId = schedule.CalendarEventId,
-            JoinUrl = schedule.JoinUrl,
-            AppJoinUrl = _appOptions.BuildMeetingJoinUrl(schedule.Id),
-            CreatedAt = schedule.CreatedAt,
-            UpdatedAt = schedule.UpdatedAt,
-        };
     }
 }

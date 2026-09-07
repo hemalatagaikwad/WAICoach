@@ -48,39 +48,79 @@ public class AzureSpeechService : ISpeechService
             using var audioConfig = AudioConfig.FromStreamInput(pushStream);
             using var recognizer = new SpeechRecognizer(speechConfig, audioConfig);
 
+            // Continuous recognition rather than RecognizeOnceAsync: the latter stops at the
+            // first pause, so anything the speaker says after hesitating is lost.
+            var segments = new List<string>();
+            var stopped = new TaskCompletionSource<CancelledRecognition?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+
+            recognizer.Recognized += (_, e) =>
+            {
+                if (e.Result.Reason != ResultReason.RecognizedSpeech
+                    || string.IsNullOrWhiteSpace(e.Result.Text))
+                {
+                    return;
+                }
+
+                lock (segments)
+                {
+                    segments.Add(e.Result.Text.Trim());
+                }
+            };
+
+            recognizer.Canceled += (_, e) => stopped.TrySetResult(
+                e.Reason == CancellationReason.Error
+                    ? new CancelledRecognition(e.ErrorCode.ToString(), e.ErrorDetails)
+                    : null);
+
+            recognizer.SessionStopped += (_, _) => stopped.TrySetResult(null);
+
+            await recognizer.StartContinuousRecognitionAsync().ConfigureAwait(false);
             pushStream.Write(pcm);
             pushStream.Close();
 
-            var result = await recognizer.RecognizeOnceAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
-
-            switch (result.Reason)
+            CancelledRecognition? failure;
+            try
             {
-                case ResultReason.RecognizedSpeech when !string.IsNullOrWhiteSpace(result.Text):
-                    return result.Text.Trim();
-
-                case ResultReason.NoMatch:
-                    _logger.LogWarning("Azure STT returned NoMatch. ContentType={ContentType}", contentType);
-                    throw new SpeechServiceException(
-                        "Sorry, I couldn't understand the speech. Please try again with a clearer WAV recording.",
-                        400);
-
-                case ResultReason.Canceled:
-                    var cancellation = CancellationDetails.FromResult(result);
-                    _logger.LogError(
-                        "Azure STT canceled. Reason={Reason} ErrorCode={ErrorCode} Details={Details}",
-                        cancellation.Reason,
-                        cancellation.ErrorCode,
-                        cancellation.ErrorDetails);
-
-                    throw new SpeechServiceException(
-                        $"Speech recognition failed: {cancellation.ErrorDetails}",
-                        502);
-
-                default:
-                    throw new SpeechServiceException(
-                        "Speech recognition returned an empty result.",
-                        400);
+                failure = await stopped.Task
+                    .WaitAsync(RecognitionTimeout(pcm.Length, sampleRate, bitsPerSample, channels), cancellationToken)
+                    .ConfigureAwait(false);
             }
+            catch (TimeoutException)
+            {
+                _logger.LogWarning("Azure STT did not finish in time; using what was recognised so far.");
+                failure = null;
+            }
+            finally
+            {
+                await recognizer.StopContinuousRecognitionAsync().ConfigureAwait(false);
+            }
+
+            string transcript;
+            lock (segments)
+            {
+                transcript = string.Join(' ', segments).Trim();
+            }
+
+            if (!string.IsNullOrWhiteSpace(transcript))
+            {
+                return transcript;
+            }
+
+            if (failure is not null)
+            {
+                _logger.LogError(
+                    "Azure STT canceled. ErrorCode={ErrorCode} Details={Details}",
+                    failure.ErrorCode,
+                    failure.Details);
+
+                throw new SpeechServiceException($"Speech recognition failed: {failure.Details}", 502);
+            }
+
+            _logger.LogWarning("Azure STT found no speech. ContentType={ContentType}", contentType);
+            throw new SpeechServiceException(
+                "Sorry, I couldn't understand the speech. Please try again with a clearer WAV recording.",
+                400);
         }
         catch (SpeechServiceException)
         {
@@ -97,9 +137,20 @@ public class AzureSpeechService : ISpeechService
         }
     }
 
-    public async Task<byte[]> TextToSpeechAsync(
+    public Task<byte[]> TextToSpeechAsync(
         string text,
         CancellationToken cancellationToken = default)
+        => SynthesizeAsync(text, SpeechSynthesisOutputFormat.Audio16Khz32KBitRateMonoMp3, cancellationToken);
+
+    public Task<byte[]> TextToSpeechWavAsync(
+        string text,
+        CancellationToken cancellationToken = default)
+        => SynthesizeAsync(text, SpeechSynthesisOutputFormat.Riff16Khz16BitMonoPcm, cancellationToken);
+
+    private async Task<byte[]> SynthesizeAsync(
+        string text,
+        SpeechSynthesisOutputFormat format,
+        CancellationToken cancellationToken)
     {
         EnsureConfigured();
 
@@ -112,11 +163,9 @@ public class AzureSpeechService : ISpeechService
         {
             var speechConfig = CreateSpeechConfig();
             speechConfig.SpeechSynthesisVoiceName = _options.VoiceName;
-            speechConfig.SetSpeechSynthesisOutputFormat(SpeechSynthesisOutputFormat.Audio16Khz32KBitRateMonoMp3);
+            speechConfig.SetSpeechSynthesisOutputFormat(format);
 
-            // null audio config = do not play on local speakers; return bytes only.
             using var synthesizer = new SpeechSynthesizer(speechConfig, null);
-
             cancellationToken.ThrowIfCancellationRequested();
             using var result = await synthesizer.SpeakTextAsync(text.Trim()).ConfigureAwait(false);
 
@@ -156,6 +205,23 @@ public class AzureSpeechService : ISpeechService
             _logger.LogError(ex, "Azure Text-to-Speech failed.");
             throw new SpeechServiceException("Text-to-Speech request failed.", 502, ex);
         }
+    }
+
+    private sealed record CancelledRecognition(string ErrorCode, string Details);
+
+    /// <summary>
+    /// Recognition streams faster than real time, so the audio length plus a fixed allowance
+    /// is generous. The cap only exists so a stalled session cannot block a call turn.
+    /// </summary>
+    private static TimeSpan RecognitionTimeout(
+        int pcmBytes,
+        uint sampleRate,
+        byte bitsPerSample,
+        byte channels)
+    {
+        var bytesPerSecond = sampleRate * channels * Math.Max(1, bitsPerSample / 8);
+        var audioSeconds = bytesPerSecond == 0 ? 0 : pcmBytes / (double)bytesPerSecond;
+        return TimeSpan.FromSeconds(Math.Min(audioSeconds + 20, 180));
     }
 
     private void EnsureConfigured()

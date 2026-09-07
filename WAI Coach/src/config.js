@@ -7,6 +7,8 @@ const config = {
   waiCoachFrontendUrl: process.env.WAI_COACH_FRONTEND_URL,
   teamsTabUrl: process.env.TAB_ENDPOINT || process.env.WAI_COACH_FRONTEND_URL,
   teamsAppId: process.env.TEAMS_APP_ID,
+  clientId: process.env.clientId || process.env.CLIENT_ID || process.env.MICROSOFT_APP_ID,
+  notificationSecret: process.env.WAI_COACH_NOTIFICATION_SECRET,
 };
 
 module.exports = config;

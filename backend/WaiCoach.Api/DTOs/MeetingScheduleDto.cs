@@ -16,6 +16,9 @@ public class MeetingScheduleDto
     public string? CalendarEventId { get; set; }
     public string? JoinUrl { get; set; }
     public string? AppJoinUrl { get; set; }
+    public string? OnlineMeetingId { get; set; }
+    public string? AcsCallConnectionId { get; set; }
+    public bool HasTeamsMeeting { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
 }

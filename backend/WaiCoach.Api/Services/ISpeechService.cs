@@ -18,4 +18,9 @@ public interface ISpeechService
     Task<byte[]> TextToSpeechAsync(
         string text,
         CancellationToken cancellationToken = default);
+
+    /// <summary>WAV PCM 16 kHz 16-bit mono for Graph playPrompt.</summary>
+    Task<byte[]> TextToSpeechWavAsync(
+        string text,
+        CancellationToken cancellationToken = default);
 }

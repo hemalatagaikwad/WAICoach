@@ -72,6 +72,9 @@ export interface MeetingSchedule {
   calendarEventId?: string | null
   joinUrl?: string | null
   appJoinUrl?: string | null
+  onlineMeetingId?: string | null
+  acsCallConnectionId?: string | null
+  hasTeamsMeeting?: boolean
   createdAt: string
 }
 

@@ -11,7 +11,8 @@ import {
 } from '@mui/material'
 import { useNavigate } from 'react-router-dom'
 import { getApiErrorMessage } from '../api/client'
-import { completeMeeting, joinMeeting } from '../api/waiCoachApi'
+import { completeMeeting, connectMeetingAi, joinMeeting } from '../api/waiCoachApi'
+import { resolveNativeTeamsJoinUrl } from '../utils/appRoutes'
 import type { MeetingSchedule } from '../types'
 
 type JoinMode = 'text' | 'voice'
@@ -29,6 +30,34 @@ export function useMeetingJoin() {
 
   function closeJoin() {
     if (!joining) setTarget(null)
+  }
+
+  async function confirmTeamsCall() {
+    if (!target) return
+    setJoining(true)
+    setError(null)
+    try {
+      const updated = await joinMeeting(target.id, target.userId)
+      try {
+        await connectMeetingAi(updated.id)
+      } catch {
+        // ACS may not be configured yet; still open the Teams meeting.
+      }
+      const teamsUrl = resolveNativeTeamsJoinUrl(updated)
+      if (teamsUrl) {
+        window.open(teamsUrl, '_blank', 'noopener,noreferrer')
+        setTarget(null)
+        return
+      }
+      if (!updated.sessionId) {
+        throw new Error('Meeting did not return a coaching session.')
+      }
+      navigate(`/practice/${updated.sessionId}`)
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Unable to join the Teams meeting.'))
+    } finally {
+      setJoining(false)
+    }
   }
 
   async function confirmJoin(mode: JoinMode) {
@@ -69,8 +98,8 @@ export function useMeetingJoin() {
             {target?.title} — {target?.scenarioName}
           </Typography>
           <Typography color="text.secondary" variant="body2">
-            This starts (or resumes) the AI customer session in WAI Coach. Choose chat or
-            microphone.
+            This starts the coaching session. Join Teams meeting puts you and WAI Coach in the same meeting.
+            Chat and microphone pages remain as practice options.
           </Typography>
         </Stack>
       </DialogContent>
@@ -78,10 +107,17 @@ export function useMeetingJoin() {
         <Button onClick={closeJoin} disabled={joining}>
           Cancel
         </Button>
-        <Button onClick={() => void confirmJoin('text')} disabled={joining}>
-          {joining ? 'Joining…' : 'Text practice'}
+        <Button
+          variant="contained"
+          disabled={joining}
+          onClick={() => void confirmTeamsCall()}
+        >
+          {joining ? 'Joining…' : 'Join Teams meeting'}
         </Button>
-        <Button variant="contained" onClick={() => void confirmJoin('voice')} disabled={joining}>
+        <Button onClick={() => void confirmJoin('text')} disabled={joining}>
+          Text practice
+        </Button>
+        <Button onClick={() => void confirmJoin('voice')} disabled={joining}>
           Voice practice
         </Button>
       </DialogActions>

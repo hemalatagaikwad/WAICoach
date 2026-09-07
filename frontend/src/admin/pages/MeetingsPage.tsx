@@ -24,7 +24,7 @@ import {
 } from '@mui/material'
 import { useNavigate } from 'react-router-dom'
 import { getApiErrorMessage } from '../../api/client'
-import { copyText, meetingCanViewFeedback, meetingJoinUrl, teamsMeetingJoinUrl } from '../../utils/appRoutes'
+import { copyText, meetingCanViewFeedback, resolveMeetingJoinUrl } from '../../utils/appRoutes'
 import {
   createMeetingSchedule,
   getAdminParticipants,
@@ -32,6 +32,8 @@ import {
   getMeetingSchedules,
   startMeetingSchedule,
   completeMeetingSchedule,
+  connectMeetingAi,
+  callMeetingLearner,
 } from '../api/adminApi'
 import { AdminPageHeader, EmptyState, LoadingBlock } from '../components/AdminPrimitives'
 import { useToast } from '../components/ToastProvider'
@@ -117,13 +119,39 @@ export default function MeetingsPage() {
   }
 
   function resolveJoinUrl(meeting: MeetingSchedule) {
-    return meetingJoinUrl(meeting.id)
+    return resolveMeetingJoinUrl(meeting)
   }
 
   async function handleCopyJoinLink(meeting: MeetingSchedule) {
     const url = resolveJoinUrl(meeting)
     const copied = await copyText(url)
-    showToast(copied ? 'Join link copied.' : url, copied ? 'success' : 'info')
+    showToast(copied ? 'Teams join link copied.' : url, copied ? 'success' : 'info')
+  }
+
+  async function handleConnectAi(id: string) {
+    try {
+      await connectMeetingAi(id)
+      showToast(
+        'WAI Coach is joining the Teams meeting. Open that same meeting — the AI should appear in People. If it waits in the lobby, admit it.',
+        'success',
+      )
+      await load()
+    } catch (err) {
+      showToast(getApiErrorMessage(err, 'Unable to start the AI Teams call.'), 'error')
+    }
+  }
+
+  async function handleCallLearner(id: string) {
+    try {
+      await callMeetingLearner(id)
+      showToast(
+        'WAI Coach is ringing the learner in Teams. Answer the call to talk with the coach — it can hear you on this call.',
+        'success',
+      )
+      await load()
+    } catch (err) {
+      showToast(getApiErrorMessage(err, 'Unable to ring the learner in Teams.'), 'error')
+    }
   }
 
   async function handleStart(id: string) {
@@ -156,7 +184,7 @@ export default function MeetingsPage() {
     <Box>
       <AdminPageHeader
         title="Meetings"
-        subtitle="Book a slot, copy the join link, and the learner talks to the AI by chat or microphone."
+        subtitle="Book a Teams meeting. The learner joins in Teams, and WAI Coach calls them for a live voice session."
         actions={
           <Button variant="contained" onClick={() => setDialogOpen(true)}>
             Schedule meeting
@@ -207,21 +235,23 @@ export default function MeetingsPage() {
                         <Button size="small" onClick={() => void handleCopyJoinLink(row)}>
                           Copy link
                         </Button>
-                        <Button size="small" href={resolveJoinUrl(row)}>
-                          Open
-                        </Button>
-                        <Button
-                          size="small"
-                          href={teamsMeetingJoinUrl(row.id)}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          Open in Teams
+                        <Button size="small" href={resolveJoinUrl(row)} target="_blank" rel="noreferrer">
+                          Open Teams
                         </Button>
                       </Stack>
                     </TableCell>
                     <TableCell>
                       <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
+                        {row.status !== 'Completed' && (
+                          <Button size="small" onClick={() => void handleConnectAi(row.id)}>
+                            Add AI to meeting
+                          </Button>
+                        )}
+                        {row.status !== 'Completed' && (
+                          <Button size="small" onClick={() => void handleCallLearner(row.id)}>
+                            Call learner (two-way)
+                          </Button>
+                        )}
                         {row.status !== 'InProgress' && row.status !== 'Completed' && (
                           <Button size="small" onClick={() => void handleStart(row.id)}>
                             Start
@@ -337,11 +367,11 @@ export default function MeetingsPage() {
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
             <Typography>
-              Send this URL to {shareMeeting?.userName}. It opens Microsoft Teams, where they
-              choose chat or microphone.
+              Send this Teams meeting link to {shareMeeting?.userName}. At the scheduled time
+              they join in Teams and answer the incoming WAI Coach call.
             </Typography>
             <TextField
-              label="AI join link"
+              label="Teams meeting link"
               value={shareMeeting ? resolveJoinUrl(shareMeeting) : ''}
               InputProps={{ readOnly: true }}
               fullWidth

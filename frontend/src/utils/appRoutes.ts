@@ -50,6 +50,25 @@ export function isNativeTeamsMeetingUrl(url?: string | null): boolean {
   }
 }
 
+export function resolveNativeTeamsJoinUrl(meeting: {
+  joinUrl?: string | null
+  hasTeamsMeeting?: boolean
+}): string | null {
+  if (meeting.hasTeamsMeeting && meeting.joinUrl) {
+    return meeting.joinUrl
+  }
+  return isNativeTeamsMeetingUrl(meeting.joinUrl) ? meeting.joinUrl! : null
+}
+
+export function resolveMeetingJoinUrl(meeting: {
+  id: string
+  joinUrl?: string | null
+  appJoinUrl?: string | null
+  hasTeamsMeeting?: boolean
+}): string {
+  return resolveNativeTeamsJoinUrl(meeting) ?? resolveAppJoinUrl(meeting)
+}
+
 export function resolveAppJoinUrl(meeting: {
   id: string
   appJoinUrl?: string | null

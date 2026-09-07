@@ -119,7 +119,9 @@ public class WaiCoachDbContext : DbContext
             entity.Property(e => e.Status).HasMaxLength(50).IsRequired();
             entity.Property(e => e.AttendeeEmail).HasMaxLength(256);
             entity.Property(e => e.CalendarEventId).HasMaxLength(500);
-            entity.Property(e => e.JoinUrl).HasMaxLength(1000);
+            entity.Property(e => e.JoinUrl).HasMaxLength(2000);
+            entity.Property(e => e.OnlineMeetingId).HasMaxLength(500);
+            entity.Property(e => e.AcsCallConnectionId).HasMaxLength(200);
             entity.HasOne(e => e.User)
                 .WithMany()
                 .HasForeignKey(e => e.UserId)

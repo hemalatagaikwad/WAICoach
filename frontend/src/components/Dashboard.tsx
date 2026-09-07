@@ -11,7 +11,7 @@ import {
 import { Link as RouterLink, useNavigate } from 'react-router-dom'
 import { getApiErrorMessage } from '../api/client'
 import { getDashboardStats, getMyMeetings } from '../api/waiCoachApi'
-import { meetingJoinPath, teamsMeetingJoinUrl } from '../utils/appRoutes'
+import { meetingJoinPath, resolveMeetingJoinUrl } from '../utils/appRoutes'
 import type { DashboardStats, MeetingSchedule } from '../types'
 
 export default function Dashboard() {
@@ -114,11 +114,11 @@ export default function Dashboard() {
                     </Button>
                     <Button
                       size="small"
-                      href={teamsMeetingJoinUrl(meeting.id)}
+                      href={resolveMeetingJoinUrl(meeting)}
                       target="_blank"
                       rel="noreferrer"
                     >
-                      Open in Teams
+                      Open Teams meeting
                     </Button>
                   </Stack>
                 )}

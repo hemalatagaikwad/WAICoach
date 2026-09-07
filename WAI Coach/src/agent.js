@@ -127,6 +127,7 @@ const supportsFilesWarning = isSupportsFilesEnabled()
   : "";
 let supportsFilesWarned = false;
 const conversationStates = new Map();
+const conversationReferences = new Map();
 
 const MEETING_ID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
@@ -161,6 +162,9 @@ function extractMeetingIdFromActivity(context) {
 
 function getConversationState(context) {
   const conversationId = context.activity.conversation?.id;
+  if (conversationId && typeof context.activity.getConversationReference === "function") {
+    conversationReferences.set(conversationId, context.activity.getConversationReference());
+  }
   if (!conversationStates.has(conversationId)) {
     conversationStates.set(conversationId, {
       ended: false,
@@ -523,6 +527,47 @@ function formatSessionFeedback(feedback) {
   ].join("\n");
 }
 
+async function sendProactiveFeedback(payload) {
+  const sessionId = payload?.sessionId;
+  if (!sessionId || !payload?.feedback) {
+    return { delivered: false, reason: "sessionId and feedback are required" };
+  }
+
+  const match = [...conversationStates.entries()].find(
+    ([, state]) => state.sessionId === sessionId
+  );
+  if (!match) {
+    return {
+      delivered: false,
+      reason: "No Teams chat is attached to this session. Open or message WAI Coach once before the call ends.",
+    };
+  }
+
+  const [conversationId] = match;
+  const reference = conversationReferences.get(conversationId);
+  if (!reference) {
+    return { delivered: false, reason: "The Teams conversation reference is not available." };
+  }
+  if (!config.clientId) {
+    return { delivered: false, reason: "The bot clientId is not configured." };
+  }
+
+  const link = payload.feedbackUrl
+    ? `\n\n[Open the full scorecard](${payload.feedbackUrl})`
+    : "";
+  await agentApp.sendProactiveActivity(
+    config.clientId,
+    reference,
+    `${formatSessionFeedback(payload.feedback)}${link}`
+  );
+
+  const state = conversationStates.get(conversationId);
+  if (state) {
+    state.ended = true;
+  }
+  return { delivered: true };
+}
+
 async function sendSessionFeedback(context) {
   const conversationState = getConversationState(context);
   const sessionId = conversationState.sessionId;
@@ -728,4 +773,5 @@ agentApp.onActivity(ActivityTypes.Message, async (context) => {
 
 module.exports = {
   agentApp,
+  sendProactiveFeedback,
 };

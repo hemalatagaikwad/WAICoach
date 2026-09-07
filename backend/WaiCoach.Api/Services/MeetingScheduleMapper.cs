@@ -1,0 +1,38 @@
+using WaiCoach.Api.DTOs;
+using WaiCoach.Api.Entities;
+using WaiCoach.Api.Options;
+
+namespace WaiCoach.Api.Services;
+
+public static class MeetingScheduleMapper
+{
+    public static MeetingScheduleDto ToDto(MeetingSchedule schedule, AppOptions appOptions)
+    {
+        var sessionCompleted = schedule.PracticeSession is not null
+            && string.Equals(schedule.PracticeSession.Status, "Completed", StringComparison.OrdinalIgnoreCase);
+        var hasFeedback = schedule.PracticeSession?.Feedback is not null;
+
+        return new MeetingScheduleDto
+        {
+            Id = schedule.Id,
+            Title = schedule.Title,
+            ScheduledAt = schedule.ScheduledAt,
+            ScenarioId = schedule.ScenarioId,
+            ScenarioName = schedule.Scenario?.Name ?? string.Empty,
+            UserId = schedule.UserId,
+            UserName = schedule.User?.Name ?? string.Empty,
+            AttendeeEmail = schedule.AttendeeEmail,
+            Status = sessionCompleted ? "Completed" : schedule.Status,
+            SessionId = schedule.SessionId,
+            HasFeedback = hasFeedback,
+            CalendarEventId = schedule.CalendarEventId,
+            JoinUrl = schedule.JoinUrl,
+            AppJoinUrl = appOptions.BuildMeetingJoinUrl(schedule.Id),
+            OnlineMeetingId = schedule.OnlineMeetingId,
+            AcsCallConnectionId = schedule.AcsCallConnectionId,
+            HasTeamsMeeting = TeamsMeetingUrls.IsNativeTeamsJoinUrl(schedule.JoinUrl),
+            CreatedAt = schedule.CreatedAt,
+            UpdatedAt = schedule.UpdatedAt,
+        };
+    }
+}

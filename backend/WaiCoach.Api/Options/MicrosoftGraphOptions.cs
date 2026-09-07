@@ -8,4 +8,29 @@ public class MicrosoftGraphOptions
     public string ClientId { get; set; } = string.Empty;
     public string ClientSecret { get; set; } = string.Empty;
     public bool Enabled { get; set; } = false;
+
+    /// <summary>
+    /// Public HTTPS origin Graph can reach for calling notifications
+    /// (ngrok / App Service). Falls back to AzureCommunication:CallbackBaseUrl.
+    /// </summary>
+    public string CallbackBaseUrl { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Graph recordResponse only captures audio on peer-to-peer service-hosted calls,
+    /// so meeting joins stay one-way (the coach speaks) unless app-hosted media is added.
+    /// </summary>
+    public bool EnableMeetingAudioCapture { get; set; } = false;
+
+    /// <summary>
+    /// How long one spoken turn may last. Graph stops recording earlier when it detects
+    /// silence, but on a noisy line it records until this limit, so keep it short enough
+    /// that the coach still feels responsive.
+    /// </summary>
+    public int MaxTurnSeconds { get; set; } = 8;
+
+    /// <summary>Silence before Graph gives up waiting for the learner to start talking.</summary>
+    public int StartSilenceSeconds { get; set; } = 3;
+
+    /// <summary>Silence that ends a turn once the learner has started talking.</summary>
+    public int EndSilenceSeconds { get; set; } = 1;
 }

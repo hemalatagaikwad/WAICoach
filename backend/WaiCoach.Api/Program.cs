@@ -24,15 +24,25 @@ builder.Services.Configure<OpenRouterOptions>(builder.Configuration.GetSection(O
 builder.Services.Configure<AzureOpenAIOptions>(builder.Configuration.GetSection(AzureOpenAIOptions.SectionName));
 builder.Services.Configure<AzureSpeechOptions>(builder.Configuration.GetSection(AzureSpeechOptions.SectionName));
 builder.Services.Configure<MicrosoftGraphOptions>(builder.Configuration.GetSection(MicrosoftGraphOptions.SectionName));
+builder.Services.Configure<AzureCommunicationOptions>(builder.Configuration.GetSection(AzureCommunicationOptions.SectionName));
+builder.Services.Configure<TeamsBotNotificationOptions>(
+    builder.Configuration.GetSection(TeamsBotNotificationOptions.SectionName));
 
 builder.Services.AddDbContext<WaiCoachDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
 
 builder.Services.AddSingleton<ISpeechService, AzureSpeechService>();
+builder.Services.AddSingleton<CallAudioCache>();
+builder.Services.AddSingleton<IMeetingVoiceCallService, MeetingVoiceCallService>();
+builder.Services.AddHostedService<MeetingCallJoinWorker>();
 builder.Services.AddScoped<IPracticeSessionService, PracticeSessionService>();
 builder.Services.AddHttpClient<IGraphCalendarService, GraphCalendarService>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(30);
+});
+builder.Services.AddHttpClient<ITeamsFeedbackNotifier, TeamsFeedbackNotifier>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(15);
 });
 
 builder.Services.AddHttpClient<IConversationAiService, ConversationAiService>(client =>
@@ -86,6 +96,12 @@ else
 }
 
 app.UseCors("Frontend");
+app.UseWebSockets();
+app.Map("/api/calls/media", async context =>
+{
+    var voiceCalls = context.RequestServices.GetRequiredService<IMeetingVoiceCallService>();
+    await CallMediaWebSocketHandler.AcceptAsync(context, voiceCalls);
+});
 app.MapControllers();
 
 app.Run();

@@ -9,17 +9,17 @@ import {
   Stack,
   Typography,
 } from '@mui/material'
-import { ChatBubbleOutline, MicNone } from '@mui/icons-material'
+import { ChatBubbleOutline, MicNone, PhoneInTalk } from '@mui/icons-material'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { getApiErrorMessage } from '../api/client'
-import { getMeeting, joinMeeting } from '../api/waiCoachApi'
+import { callMeetingLearner, connectMeetingAi, getMeeting, joinMeeting } from '../api/waiCoachApi'
 import { setCurrentUserId } from '../currentUser'
 import {
   feedbackPath,
   isTeamsPath,
   meetingCanViewFeedback,
+  resolveNativeTeamsJoinUrl,
   teamsBotJoinChatUrl,
-  teamsMeetingJoinUrl,
   textPracticePath,
   voicePracticePath,
 } from '../utils/appRoutes'
@@ -39,6 +39,9 @@ export default function JoinMeetingPage() {
   const [meeting, setMeeting] = useState<MeetingSchedule | null>(null)
   const [loading, setLoading] = useState(true)
   const [joining, setJoining] = useState<JoinMode | null>(null)
+  const [calling, setCalling] = useState(false)
+  const [ringing, setRinging] = useState(false)
+  const [callHint, setCallHint] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -76,6 +79,55 @@ export default function JoinMeetingPage() {
         autoJoined.current = false
       })
   }, [meeting, inTeams])
+
+  async function startTeamsCall() {
+    if (!meeting || calling) return
+    setCalling(true)
+    setError(null)
+    setCallHint(null)
+    try {
+      setCurrentUserId(meeting.userId)
+      const updated = await joinMeeting(meeting.id, meeting.userId)
+      setMeeting(updated)
+      try {
+        await connectMeetingAi(updated.id)
+        setCallHint('WAI Coach is joining this same Teams meeting. Admit it from the lobby if asked.')
+      } catch (err) {
+        setCallHint(
+          getApiErrorMessage(
+            err,
+            'Teams meeting is ready. The AI could not join yet — check Graph calling setup.',
+          ),
+        )
+      }
+      const teamsUrl = resolveNativeTeamsJoinUrl(updated)
+      if (teamsUrl) {
+        window.open(teamsUrl, '_blank', 'noopener,noreferrer')
+      }
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Unable to start the Teams meeting.'))
+    } finally {
+      setCalling(false)
+    }
+  }
+
+  async function startTwoWayCall() {
+    if (!meeting || ringing) return
+    setRinging(true)
+    setError(null)
+    setCallHint(null)
+    try {
+      setCurrentUserId(meeting.userId)
+      const updated = await joinMeeting(meeting.id, meeting.userId)
+      setMeeting(updated)
+      await callMeetingLearner(updated.id)
+      setCallHint('WAI Coach is calling you in Teams. Answer it and just talk — the coach can hear you.')
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Unable to start the two-way coach call.'))
+    } finally {
+      setRinging(false)
+    }
+  }
 
   async function startSession(mode: JoinMode) {
     if (!meeting || joining) return
@@ -142,7 +194,8 @@ export default function JoinMeetingPage() {
           Join coaching meeting
         </Typography>
         <Typography color="text.secondary">
-          Choose chat or microphone to talk to the AI customer.
+          For a spoken back-and-forth, let WAI Coach call you in Teams. The scheduled meeting option is
+          still there, but in a meeting the coach can only speak.
         </Typography>
       </Box>
 
@@ -179,37 +232,45 @@ export default function JoinMeetingPage() {
           ) : null}
         </Paper>
       ) : (
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+        <Stack spacing={2}>
           <ModeCard
-            title="Chat with AI"
-            description="Opens the Chat tab at the top (the real Teams chat) for this scheduled meeting."
-            icon={<ChatBubbleOutline />}
-            disabled={joining !== null}
-            loading={joining === 'text'}
+            title="Talk to WAI Coach"
+            description="WAI Coach rings you in Teams as a one-to-one call. Speak normally — the coach hears you and answers out loud."
+            icon={<PhoneInTalk />}
+            disabled={ringing || calling || joining !== null}
+            loading={ringing}
             primary
-            onClick={() => void startSession('text')}
+            onClick={() => void startTwoWayCall()}
           />
-          <ModeCard
-            title="Talk with microphone"
-            description="Speak to the AI customer. Your voice is transcribed, then the AI replies out loud."
-            icon={<MicNone />}
-            disabled={joining !== null}
-            loading={joining === 'voice'}
-            onClick={() => void startSession('voice')}
-          />
+          {callHint ? <Alert severity="info">{callHint}</Alert> : null}
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+            <ModeCard
+              title="Join Teams meeting"
+              description="Opens the scheduled Teams meeting. The coach joins it too, but there it can only speak, not listen."
+              icon={<MicNone />}
+              disabled={calling || ringing || joining !== null}
+              loading={calling}
+              onClick={() => void startTeamsCall()}
+            />
+            <ModeCard
+              title="Chat with AI"
+              description="Optional: continue in the Teams chat tab instead of a live call."
+              icon={<ChatBubbleOutline />}
+              disabled={joining !== null || calling || ringing}
+              loading={joining === 'text'}
+              onClick={() => void startSession('text')}
+            />
+            <ModeCard
+              title="Practice with microphone"
+              description="Optional web microphone page instead of a Teams call."
+              icon={<MicNone />}
+              disabled={joining !== null || calling || ringing}
+              loading={joining === 'voice'}
+              onClick={() => void startSession('voice')}
+            />
+          </Stack>
         </Stack>
       )}
-
-      {meetingId ? (
-        <Button
-          href={teamsMeetingJoinUrl(meetingId)}
-          variant="outlined"
-          target="_blank"
-          rel="noreferrer"
-        >
-          Open in Teams
-        </Button>
-      ) : null}
     </Stack>
   )
 }

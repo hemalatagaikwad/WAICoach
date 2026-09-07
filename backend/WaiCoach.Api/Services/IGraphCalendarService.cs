@@ -12,4 +12,50 @@ public interface IGraphCalendarService
         string? attendeeEmail = null,
         string? appJoinUrl = null,
         CancellationToken cancellationToken = default);
+
+    Task<string> GetUserObjectIdByEmailAsync(string email, CancellationToken cancellationToken = default);
+
+    Task<TeamsMeetingJoinInfo> GetOnlineMeetingJoinInfoAsync(
+        string userEmail,
+        string? onlineMeetingId,
+        string? joinUrl,
+        CancellationToken cancellationToken = default);
+
+    Task TryAllowEveryoneToBypassLobbyAsync(
+        string userEmail,
+        string onlineMeetingId,
+        CancellationToken cancellationToken = default);
+
+    Task<string> JoinTeamsMeetingAsync(
+        TeamsMeetingJoinInfo info,
+        string callbackUri,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Places an outbound 1:1 Teams call from the coach bot to a learner. Unlike a meeting
+    /// join, a peer-to-peer call lets service-hosted media capture the learner's audio,
+    /// which is what makes two-way voice possible.
+    /// </summary>
+    Task<string> StartOneOnOneCallAsync(
+        string targetUserObjectId,
+        string callbackUri,
+        CancellationToken cancellationToken = default);
+
+    Task PlayCallPromptAsync(
+        string callId,
+        string mediaUri,
+        string clientContext,
+        CancellationToken cancellationToken = default);
+
+    Task StartCallRecordingAsync(
+        string callId,
+        string clientContext,
+        CancellationToken cancellationToken = default);
+
+    Task HangUpCallAsync(string callId, CancellationToken cancellationToken = default);
+
+    Task<byte[]?> DownloadRecordingAsync(
+        string location,
+        string? accessToken,
+        CancellationToken cancellationToken = default);
 }

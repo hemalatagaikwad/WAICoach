@@ -13,18 +13,21 @@ public class SessionsController : ControllerBase
 {
     private readonly WaiCoachDbContext _db;
     private readonly IPracticeSessionService _practiceSessionService;
-    private readonly IConversationAiService _conversationAiService;
+    private readonly IMeetingVoiceCallService _voiceCalls;
+    private readonly ITeamsFeedbackNotifier _feedbackNotifier;
     private readonly ILogger<SessionsController> _logger;
 
     public SessionsController(
         WaiCoachDbContext db,
         IPracticeSessionService practiceSessionService,
-        IConversationAiService conversationAiService,
+        IMeetingVoiceCallService voiceCalls,
+        ITeamsFeedbackNotifier feedbackNotifier,
         ILogger<SessionsController> logger)
     {
         _db = db;
         _practiceSessionService = practiceSessionService;
-        _conversationAiService = conversationAiService;
+        _voiceCalls = voiceCalls;
+        _feedbackNotifier = feedbackNotifier;
         _logger = logger;
     }
 
@@ -99,6 +102,7 @@ public class SessionsController : ControllerBase
         }
 
         var session = await _db.PracticeSessions
+            .Include(s => s.User)
             .Include(s => s.Scenario)
             .Include(s => s.Messages)
             .FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
@@ -113,49 +117,34 @@ public class SessionsController : ControllerBase
             return BadRequest(new { message = "Session is already completed." });
         }
 
-        var userMessage = new ConversationMessage
-        {
-            Id = Guid.NewGuid(),
-            SessionId = session.Id,
-            SenderType = "User",
-            Message = request.Message.Trim(),
-            CreatedAt = DateTime.UtcNow
-        };
-
-        _db.ConversationMessages.Add(userMessage);
-        session.Messages.Add(userMessage);
-
-        string aiReply;
         try
         {
-            aiReply = await _conversationAiService.GenerateCustomerReplyAsync(
-                session.Scenario,
-                session.Messages.OrderBy(m => m.CreatedAt).ToList(),
+            var (userMessage, aiMessage) = await _practiceSessionService.ReplyToUserAsync(
+                session,
+                request.Message,
                 cancellationToken);
+            await _db.SaveChangesAsync(cancellationToken);
+
+            try
+            {
+                await _voiceCalls.SpeakForSessionAsync(id, aiMessage.Message, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not speak the reply into the Teams meeting for session {SessionId}", id);
+            }
+
+            return Ok(new SendMessageResponse
+            {
+                UserMessage = userMessage.ToDto(),
+                AiMessage = aiMessage.ToDto()
+            });
         }
         catch (ClaudeApiException ex)
         {
             _logger.LogError(ex, "Failed to generate AI reply for session {SessionId}", id);
             return StatusCode(502, new { message = "Unable to get AI customer response.", detail = ex.Message });
         }
-
-        var aiMessage = new ConversationMessage
-        {
-            Id = Guid.NewGuid(),
-            SessionId = session.Id,
-            SenderType = "AI",
-            Message = aiReply,
-            CreatedAt = DateTime.UtcNow
-        };
-
-        _db.ConversationMessages.Add(aiMessage);
-        await _db.SaveChangesAsync(cancellationToken);
-
-        return Ok(new SendMessageResponse
-        {
-            UserMessage = userMessage.ToDto(),
-            AiMessage = aiMessage.ToDto()
-        });
     }
 
     [HttpPost("{id:guid}/complete")]
@@ -176,6 +165,19 @@ public class SessionsController : ControllerBase
         {
             var feedback = await _practiceSessionService.CompleteWithFeedbackAsync(session, cancellationToken);
             await _db.SaveChangesAsync(cancellationToken);
+
+            try
+            {
+                await _feedbackNotifier.SendAsync(session.User.Email, feedback, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Feedback was saved but could not be posted to Teams chat for session {SessionId}",
+                    session.Id);
+            }
+
             return Ok(feedback);
         }
         catch (InvalidOperationException ex)

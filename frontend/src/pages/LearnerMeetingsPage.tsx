@@ -17,7 +17,7 @@ import {
 import { Link as RouterLink, useNavigate } from 'react-router-dom'
 import { getApiErrorMessage } from '../api/client'
 import { completeMeeting, getMyMeetings } from '../api/waiCoachApi'
-import { meetingCanViewFeedback, meetingJoinPath, teamsMeetingJoinUrl } from '../utils/appRoutes'
+import { meetingCanViewFeedback, meetingJoinPath, resolveMeetingJoinUrl } from '../utils/appRoutes'
 import type { MeetingSchedule } from '../types'
 
 export default function LearnerMeetingsPage() {
@@ -66,8 +66,7 @@ export default function LearnerMeetingsPage() {
           My meetings
         </Typography>
         <Typography color="text.secondary">
-          Click Join to chat or speak with the AI in WAI Coach. Use Open in Teams only if you want
-          to continue in the Teams app.
+          Join opens the Teams meeting. Answer the incoming WAI Coach call to speak with the AI.
         </Typography>
       </Box>
 
@@ -127,14 +126,14 @@ export default function LearnerMeetingsPage() {
                             View feedback
                           </Button>
                         )}
-                        {row.status !== 'Completed' && (
+                        {row.status !== 'Completed' && resolveMeetingJoinUrl(row) && (
                           <Button
                             size="small"
-                            href={teamsMeetingJoinUrl(row.id)}
+                            href={resolveMeetingJoinUrl(row)}
                             target="_blank"
                             rel="noreferrer"
                           >
-                            Open in Teams
+                            Open Teams meeting
                           </Button>
                         )}
                       </Stack>

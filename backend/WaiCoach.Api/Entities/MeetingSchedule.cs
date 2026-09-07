@@ -12,6 +12,8 @@ public class MeetingSchedule
     public Guid? SessionId { get; set; }
     public string? CalendarEventId { get; set; }
     public string? JoinUrl { get; set; }
+    public string? OnlineMeetingId { get; set; }
+    public string? AcsCallConnectionId { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? UpdatedAt { get; set; }
 

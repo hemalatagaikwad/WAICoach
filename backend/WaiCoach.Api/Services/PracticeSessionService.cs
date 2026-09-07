@@ -148,6 +148,51 @@ public class PracticeSessionService : IPracticeSessionService
         }
     }
 
+    public async Task<(ConversationMessage UserMessage, ConversationMessage AiMessage)> ReplyToUserAsync(
+        PracticeSession session,
+        string userText,
+        CancellationToken cancellationToken = default)
+    {
+        var trimmed = userText.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            throw new InvalidOperationException("Spoken text is empty.");
+        }
+
+        var userMessage = new ConversationMessage
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SenderType = "User",
+            Message = trimmed,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        _db.ConversationMessages.Add(userMessage);
+        session.Messages.Add(userMessage);
+
+        var scenario = session.Scenario
+            ?? await _db.Scenarios.SingleAsync(s => s.Id == session.ScenarioId, cancellationToken);
+
+        var aiReply = await _conversationAiService.GenerateCustomerReplyAsync(
+            scenario,
+            session.Messages.OrderBy(m => m.CreatedAt).ToList(),
+            cancellationToken);
+
+        var aiMessage = new ConversationMessage
+        {
+            Id = Guid.NewGuid(),
+            SessionId = session.Id,
+            SenderType = "AI",
+            Message = aiReply,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        _db.ConversationMessages.Add(aiMessage);
+        session.Messages.Add(aiMessage);
+        return (userMessage, aiMessage);
+    }
+
     public async Task IngestTranscriptAsync(
         PracticeSession session,
         IngestTranscriptRequest request,

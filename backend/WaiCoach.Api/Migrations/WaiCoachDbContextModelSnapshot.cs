@@ -136,6 +136,10 @@ namespace WaiCoach.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("AcsCallConnectionId")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.Property<string>("AttendeeEmail")
                         .HasMaxLength(256)
                         .HasColumnType("nvarchar(256)");
@@ -148,8 +152,12 @@ namespace WaiCoach.Api.Migrations
                         .HasColumnType("datetime2");
 
                     b.Property<string>("JoinUrl")
-                        .HasMaxLength(1000)
-                        .HasColumnType("nvarchar(1000)");
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<string>("OnlineMeetingId")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
 
                     b.Property<Guid>("ScenarioId")
                         .HasColumnType("uniqueidentifier");
