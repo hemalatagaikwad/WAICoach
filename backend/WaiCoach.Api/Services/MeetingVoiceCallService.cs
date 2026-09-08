@@ -351,7 +351,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
 
     public async Task TryConnectDueMeetingsAsync(CancellationToken cancellationToken = default)
     {
-        if (!IsEnabled)
+        if (!IsEnabled || !_acs.AutoJoinCalendarMeetings)
         {
             return;
         }
@@ -381,6 +381,14 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
 
         foreach (var id in due)
         {
+            if (_runtimes.TryGetValue(id, out var runtime) && runtime.TwoWayAudio == 1)
+            {
+                _logger.LogInformation(
+                    "Skipping calendar auto-join for meeting {MeetingId}; Call learner is already in progress.",
+                    id);
+                continue;
+            }
+
             try
             {
                 await ConnectAsync(id, force: false, cancellationToken);

@@ -273,6 +273,11 @@ export async function callMeetingLearner(id: string): Promise<MeetingSchedule> {
   return data
 }
 
+export async function joinMeetingLive(id: string): Promise<MeetingSchedule> {
+  const { data } = await apiClient.post<MeetingSchedule>(`/api/meetings/${id}/join-live`)
+  return data
+}
+
 export async function createAdminRole(body: UpsertRoleRequest): Promise<RoleMaster> {
   const { data } = await apiClient.post<RoleMaster>('/api/admin/roles', body)
   return data

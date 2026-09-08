@@ -16,8 +16,8 @@ import {
 } from '@mui/material'
 import { Link as RouterLink, useNavigate } from 'react-router-dom'
 import { getApiErrorMessage } from '../api/client'
-import { completeMeeting, getMyMeetings } from '../api/waiCoachApi'
-import { meetingCanViewFeedback, meetingJoinPath, resolveMeetingJoinUrl } from '../utils/appRoutes'
+import { completeMeeting, getMyMeetings, joinMeetingLive } from '../api/waiCoachApi'
+import { meetingCanViewFeedback, meetingJoinPath, resolveMeetingJoinUrl, resolveNativeTeamsJoinUrl } from '../utils/appRoutes'
 import type { MeetingSchedule } from '../types'
 
 export default function LearnerMeetingsPage() {
@@ -43,6 +43,22 @@ export default function LearnerMeetingsPage() {
   useEffect(() => {
     void load()
   }, [load])
+
+  async function handleJoinLive(id: string) {
+    setBusyId(id)
+    try {
+      const updated = await joinMeetingLive(id)
+      await load()
+      const teamsUrl = resolveNativeTeamsJoinUrl(updated) ?? resolveMeetingJoinUrl(updated)
+      if (teamsUrl) {
+        window.open(teamsUrl, '_blank', 'noopener,noreferrer')
+      }
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Unable to start live join.'))
+    } finally {
+      setBusyId(null)
+    }
+  }
 
   async function handleComplete(id: string) {
     setBusyId(id)
@@ -110,6 +126,15 @@ export default function LearnerMeetingsPage() {
                             to={meetingJoinPath(row.id)}
                           >
                             Join
+                          </Button>
+                        )}
+                        {row.status !== 'Completed' && (
+                          <Button
+                            size="small"
+                            disabled={busyId === row.id}
+                            onClick={() => void handleJoinLive(row.id)}
+                          >
+                            Join live
                           </Button>
                         )}
                         {row.status === 'InProgress' && (

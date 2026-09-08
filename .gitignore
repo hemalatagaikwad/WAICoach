@@ -51,3 +51,6 @@ dist-ssr/
 # OS
 .DS_Store
 Thumbs.db
+
+# Worker TTS test files
+**/tts-output/

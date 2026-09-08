@@ -94,7 +94,8 @@ public class SessionsController : ControllerBase
     public async Task<ActionResult<SendMessageResponse>> SendMessage(
         Guid id,
         [FromBody] SendMessageRequest request,
-        CancellationToken cancellationToken)
+        [FromQuery] bool skipTeamsSpeak = false,
+        CancellationToken cancellationToken = default)
     {
         if (!ModelState.IsValid)
         {
@@ -125,13 +126,16 @@ public class SessionsController : ControllerBase
                 cancellationToken);
             await _db.SaveChangesAsync(cancellationToken);
 
-            try
+            if (!skipTeamsSpeak)
             {
-                await _voiceCalls.SpeakForSessionAsync(id, aiMessage.Message, cancellationToken);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Could not speak the reply into the Teams meeting for session {SessionId}", id);
+                try
+                {
+                    await _voiceCalls.SpeakForSessionAsync(id, aiMessage.Message, cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Could not speak the reply into the Teams meeting for session {SessionId}", id);
+                }
             }
 
             return Ok(new SendMessageResponse

@@ -18,6 +18,7 @@ public class MeetingSchedulesController : ControllerBase
     private readonly IPracticeSessionService _practiceSessionService;
     private readonly IMeetingVoiceCallService _voiceCallService;
     private readonly ITeamsFeedbackNotifier _feedbackNotifier;
+    private readonly ILiveMediaWorkerNotifier _liveWorker;
     private readonly AppOptions _appOptions;
     private readonly ILogger<MeetingSchedulesController> _logger;
 
@@ -27,6 +28,7 @@ public class MeetingSchedulesController : ControllerBase
         IPracticeSessionService practiceSessionService,
         IMeetingVoiceCallService voiceCallService,
         ITeamsFeedbackNotifier feedbackNotifier,
+        ILiveMediaWorkerNotifier liveWorker,
         IOptions<AppOptions> appOptions,
         ILogger<MeetingSchedulesController> logger)
     {
@@ -35,6 +37,7 @@ public class MeetingSchedulesController : ControllerBase
         _practiceSessionService = practiceSessionService;
         _voiceCallService = voiceCallService;
         _feedbackNotifier = feedbackNotifier;
+        _liveWorker = liveWorker;
         _appOptions = appOptions.Value;
         _logger = logger;
     }
@@ -362,6 +365,46 @@ public class MeetingSchedulesController : ControllerBase
         {
             return BadRequest(new { message = ex.Message });
         }
+    }
+
+    /// <summary>
+    /// Starts or reuses the practice session for a live Teams media join.
+    /// Does not Graph-join (Add AI) and does not start Call learner.
+    /// </summary>
+    [HttpPost("{id:guid}/join-live")]
+    public async Task<ActionResult<MeetingScheduleDto>> JoinLive(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var meeting = await _db.MeetingSchedules
+            .Include(x => x.Scenario)
+            .Include(x => x.User)
+            .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
+
+        if (meeting is null)
+        {
+            return NotFound(new { message = "Meeting not found." });
+        }
+
+        if (string.Equals(meeting.Status, "Completed", StringComparison.OrdinalIgnoreCase))
+        {
+            return Ok(MeetingScheduleMapper.ToDto(meeting, _appOptions));
+        }
+
+        try
+        {
+            await EnsureCoachingSessionAsync(meeting, cancellationToken);
+        }
+        catch (ClaudeApiException ex)
+        {
+            _logger.LogError(ex, "Failed to start coaching session for live join on meeting {MeetingId}", id);
+            return StatusCode(502, new { message = "Unable to start conversation with AI customer.", detail = ex.Message });
+        }
+
+        await _db.SaveChangesAsync(cancellationToken);
+        await _liveWorker.NotifyJoinAsync(meeting.Id, cancellationToken);
+        var updated = await LoadMeetingAsync(meeting.Id, cancellationToken);
+        return Ok(MeetingScheduleMapper.ToDto(updated!, _appOptions));
     }
 
     private async Task EnsureCoachingSessionAsync(MeetingSchedule meeting, CancellationToken cancellationToken)

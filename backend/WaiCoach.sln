@@ -5,6 +5,8 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WaiCoach.Api", "WaiCoach.Api\WaiCoach.Api.csproj", "{A5627B93-6577-4C11-99BE-7A7E752292A9}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WaiCoach.TeamsLiveMediaWorker", "WaiCoach.TeamsLiveMediaWorker\WaiCoach.TeamsLiveMediaWorker.csproj", "{C8F3A210-4B5D-4E91-9C2A-7D1E6F0A8B33}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -18,5 +20,9 @@ Global
 		{A5627B93-6577-4C11-99BE-7A7E752292A9}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{A5627B93-6577-4C11-99BE-7A7E752292A9}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{A5627B93-6577-4C11-99BE-7A7E752292A9}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C8F3A210-4B5D-4E91-9C2A-7D1E6F0A8B33}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C8F3A210-4B5D-4E91-9C2A-7D1E6F0A8B33}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C8F3A210-4B5D-4E91-9C2A-7D1E6F0A8B33}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C8F3A210-4B5D-4E91-9C2A-7D1E6F0A8B33}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal

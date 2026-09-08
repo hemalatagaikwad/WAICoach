@@ -1,0 +1,55 @@
+namespace WaiCoach.TeamsLiveMediaWorker.Configuration;
+
+public class TeamsMediaOptions
+{
+    public const string SectionName = "TeamsMedia";
+
+    /// <summary>Existing WaiCoach.Api origin, e.g. http://localhost:5288</summary>
+    public string ApiBaseUrl { get; set; } = "http://localhost:5288";
+
+    public int RequestTimeoutSeconds { get; set; } = 90;
+
+    /// <summary>
+    /// Optional 16-bit PCM WAV. When empty, Phase 4 synthesizes a test utterance when Speech is configured.
+    /// </summary>
+    public string TestWavPath { get; set; } = string.Empty;
+
+    public int SampleRate { get; set; } = 16000;
+
+    public int FrameDurationMilliseconds { get; set; } = 20;
+
+    /// <summary>Reuse this practice session. Empty = create one from TestScenarioId or the first scenario.</summary>
+    public Guid TestSessionId { get; set; }
+
+    public Guid TestScenarioId { get; set; }
+
+    public Guid TestUserId { get; set; }
+
+    /// <summary>
+    /// When true, initialize Graph application-hosted media and try to play TTS into Teams.
+    /// Requires Windows x64, a matching SSL cert, public FQDN, and UDP/TCP media ports.
+    /// </summary>
+    public bool EnableLiveTeamsMedia { get; set; }
+
+    public string NotificationUrl { get; set; } = string.Empty;
+
+    public string CertificateThumbprint { get; set; } = string.Empty;
+
+    public string ServiceFqdn { get; set; } = string.Empty;
+
+    public int MediaInternalPort { get; set; } = 8445;
+
+    public int MediaPublicPort { get; set; } = 8445;
+
+    /// <summary>Calendar meeting to join with live media. Empty = skip join.</summary>
+    public Guid TestMeetingId { get; set; }
+
+    /// <summary>How many learner utterances to run locally when Teams live audio is not attached.</summary>
+    public int MaxTestTurns { get; set; } = 2;
+
+    /// <summary>When true, run the local STT→GPT→TTS loop on startup (no Join live click).</summary>
+    public bool RunLocalTestTurns { get; set; }
+
+    /// <summary>HTTP listen address for Join live notifications from the API.</summary>
+    public string ListenUrl { get; set; } = "http://localhost:5290";
+}

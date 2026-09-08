@@ -27,6 +27,8 @@ builder.Services.Configure<MicrosoftGraphOptions>(builder.Configuration.GetSecti
 builder.Services.Configure<AzureCommunicationOptions>(builder.Configuration.GetSection(AzureCommunicationOptions.SectionName));
 builder.Services.Configure<TeamsBotNotificationOptions>(
     builder.Configuration.GetSection(TeamsBotNotificationOptions.SectionName));
+builder.Services.Configure<LiveMediaWorkerOptions>(
+    builder.Configuration.GetSection(LiveMediaWorkerOptions.SectionName));
 
 builder.Services.AddDbContext<WaiCoachDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
@@ -43,6 +45,10 @@ builder.Services.AddHttpClient<IGraphCalendarService, GraphCalendarService>(clie
 builder.Services.AddHttpClient<ITeamsFeedbackNotifier, TeamsFeedbackNotifier>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(15);
+});
+builder.Services.AddHttpClient<ILiveMediaWorkerNotifier, LiveMediaWorkerNotifier>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(5);
 });
 
 builder.Services.AddHttpClient<IConversationAiService, ConversationAiService>(client =>

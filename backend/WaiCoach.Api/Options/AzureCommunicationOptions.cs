@@ -20,11 +20,17 @@ public class AzureCommunicationOptions
 
     public string CallerDisplayName { get; set; } = "WAI Coach";
 
-    /// <summary>Start calling the learner this many minutes before ScheduledAt.</summary>
-    public int JoinLeadMinutes { get; set; } = 2;
+    /// <summary>Start joining the calendar Teams meeting this many minutes before ScheduledAt.</summary>
+    public int JoinLeadMinutes { get; set; } = 15;
 
-    /// <summary>Keep trying to place the AI call this many minutes after ScheduledAt.</summary>
+    /// <summary>Keep trying to join the calendar meeting this many minutes after ScheduledAt.</summary>
     public int JoinWindowMinutes { get; set; } = 90;
+
+    /// <summary>
+    /// When true, the existing Add AI join runs automatically around ScheduledAt so calendar Join
+    /// can see the coach without using the frontend. Does not start Call learner.
+    /// </summary>
+    public bool AutoJoinCalendarMeetings { get; set; } = true;
 
     public bool Enabled => !string.IsNullOrWhiteSpace(ConnectionString);
 }

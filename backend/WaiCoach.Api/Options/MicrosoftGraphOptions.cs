@@ -26,10 +26,10 @@ public class MicrosoftGraphOptions
     /// silence, but on a noisy line it records until this limit, so keep it short enough
     /// that the coach still feels responsive.
     /// </summary>
-    public int MaxTurnSeconds { get; set; } = 8;
+    public int MaxTurnSeconds { get; set; } = 4;
 
     /// <summary>Silence before Graph gives up waiting for the learner to start talking.</summary>
-    public int StartSilenceSeconds { get; set; } = 3;
+    public int StartSilenceSeconds { get; set; } = 1;
 
     /// <summary>Silence that ends a turn once the learner has started talking.</summary>
     public int EndSilenceSeconds { get; set; } = 1;

@@ -577,8 +577,8 @@ public class GraphCalendarService : IGraphCalendarService
         {
             ["clientContext"] = clientContext,
             ["bargeInAllowed"] = false,
-            ["maxRecordDurationInSeconds"] = Math.Clamp(_options.MaxTurnSeconds, 5, 60),
-            ["initialSilenceTimeoutInSeconds"] = Math.Clamp(_options.StartSilenceSeconds, 2, 30),
+            ["maxRecordDurationInSeconds"] = Math.Clamp(_options.MaxTurnSeconds, 1, 60),
+            ["initialSilenceTimeoutInSeconds"] = Math.Clamp(_options.StartSilenceSeconds, 1, 30),
             ["maxSilenceTimeoutInSeconds"] = Math.Clamp(_options.EndSilenceSeconds, 1, 10),
             ["playBeep"] = false,
             ["stopTones"] = new[] { "#" }

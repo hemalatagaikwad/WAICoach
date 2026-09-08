@@ -23,7 +23,7 @@ public class MeetingCallJoinWorker : BackgroundService
                 var calls = scope.ServiceProvider.GetRequiredService<IMeetingVoiceCallService>();
                 if (!calls.IsEnabled)
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken);
+                    await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken);
                     continue;
                 }
 
@@ -36,7 +36,7 @@ public class MeetingCallJoinWorker : BackgroundService
 
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken);
+                await Task.Delay(TimeSpan.FromSeconds(10), stoppingToken);
             }
             catch (OperationCanceledException)
             {

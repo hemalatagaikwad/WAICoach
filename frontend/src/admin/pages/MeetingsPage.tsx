@@ -34,6 +34,7 @@ import {
   completeMeetingSchedule,
   connectMeetingAi,
   callMeetingLearner,
+  joinMeetingLive,
 } from '../api/adminApi'
 import { AdminPageHeader, EmptyState, LoadingBlock } from '../components/AdminPrimitives'
 import { useToast } from '../components/ToastProvider'
@@ -154,6 +155,19 @@ export default function MeetingsPage() {
     }
   }
 
+  async function handleJoinLive(id: string) {
+    try {
+      await joinMeetingLive(id)
+      showToast(
+        'Live session is ready. Open the Teams meeting. Two-way audio needs the TeamsLiveMediaWorker on a Windows x64 host. Add AI and Call learner are unchanged.',
+        'success',
+      )
+      await load()
+    } catch (err) {
+      showToast(getApiErrorMessage(err, 'Unable to start live join.'), 'error')
+    }
+  }
+
   async function handleStart(id: string) {
     try {
       const updated = await startMeetingSchedule(id)
@@ -250,6 +264,11 @@ export default function MeetingsPage() {
                         {row.status !== 'Completed' && (
                           <Button size="small" onClick={() => void handleCallLearner(row.id)}>
                             Call learner (two-way)
+                          </Button>
+                        )}
+                        {row.status !== 'Completed' && (
+                          <Button size="small" onClick={() => void handleJoinLive(row.id)}>
+                            Join live (meeting two-way)
                           </Button>
                         )}
                         {row.status !== 'InProgress' && row.status !== 'Completed' && (
