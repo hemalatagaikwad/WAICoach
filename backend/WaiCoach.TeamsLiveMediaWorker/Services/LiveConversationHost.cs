@@ -8,7 +8,7 @@ namespace WaiCoach.TeamsLiveMediaWorker.Services;
 /// <summary>
 /// Sends transcripts to existing PracticeSessionService / Conversation AI over HTTP. No new GPT engine.
 /// </summary>
-public sealed class LiveConversationHost
+public sealed class LiveConversationHost : ILiveConversation
 {
     private static readonly Guid DefaultUserId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
@@ -65,9 +65,9 @@ public sealed class LiveConversationHost
         var sessionId = await EnsureSessionAsync(cancellationToken);
         var turn = await _api.SendLearnerMessageAsync(sessionId, transcript.Trim(), cancellationToken);
         _logger.LogInformation(
-            "Phase 5 Conversation AI reply for session {SessionId}: {Reply}",
+            "Conversation AI reply for session {SessionId} ({Length} chars).",
             turn.SessionId,
-            turn.AiText);
+            turn.AiText.Length);
         return turn;
     }
 

@@ -100,7 +100,8 @@ public static class AdminQueryHelper
             Status = scenario.Status,
             CommunicationStyle = scenario.CommunicationStyle,
             PersonaId = scenario.PersonaId,
-            RubricId = scenario.RubricId
+            RubricId = scenario.RubricId,
+            KnowledgeBaseId = scenario.KnowledgeBaseId
         };
     }
 

@@ -1,11 +1,10 @@
 using System.Net;
-using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Options;
 using WaiCoach.Api.Entities;
 using WaiCoach.Api.Options;
+using WaiCoach.Api.Services.Knowledge;
 
 namespace WaiCoach.Api.Services;
 
@@ -18,6 +17,8 @@ public class ConversationAiService : IConversationAiService
     private readonly HttpClient _httpClient;
     private readonly OpenRouterOptions _options;
     private readonly AzureOpenAIOptions _azureOpenAI;
+    private readonly RagOptions _rag;
+    private readonly IKnowledgeRetrievalService _knowledgeRetrieval;
     private readonly ILogger<ConversationAiService> _logger;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -30,25 +31,37 @@ public class ConversationAiService : IConversationAiService
         HttpClient httpClient,
         IOptions<OpenRouterOptions> options,
         IOptions<AzureOpenAIOptions> azureOpenAI,
+        IOptions<RagOptions> rag,
+        IKnowledgeRetrievalService knowledgeRetrieval,
         ILogger<ConversationAiService> logger)
     {
         _httpClient = httpClient;
         _options = options.Value;
         _azureOpenAI = azureOpenAI.Value;
+        _rag = rag.Value;
+        _knowledgeRetrieval = knowledgeRetrieval;
         _logger = logger;
     }
 
     public async Task<string> GenerateCustomerReplyAsync(
         Scenario scenario,
         IReadOnlyList<ConversationMessage> history,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool spokenTurn = false)
     {
         LlmRequestFactory.EnsureConfigured(_azureOpenAI, _options);
 
-        var systemPrompt = BuildConversationSystemPrompt(scenario);
+        var knowledgeHits = await TryRetrieveCompanyKnowledgeAsync(scenario, history, cancellationToken);
+        var systemPrompt = KnowledgePromptBuilder.AppendCompanyFacts(
+            BuildConversationSystemPrompt(scenario, spokenTurn),
+            knowledgeHits);
         var messages = BuildChatMessages(systemPrompt, history);
 
-        var payload = LlmRequestFactory.CreateChatPayload(_azureOpenAI, _options, messages);
+        var payload = LlmRequestFactory.CreateChatPayload(
+            _azureOpenAI,
+            _options,
+            messages,
+            spokenTurn ? 180 : null);
 
         try
         {
@@ -97,10 +110,13 @@ public class ConversationAiService : IConversationAiService
         }
     }
 
-    private static string BuildConversationSystemPrompt(Scenario scenario)
+    private static string BuildConversationSystemPrompt(Scenario scenario, bool spokenTurn = false)
     {
+        var lengthRule = spokenTurn
+            ? "Keep spoken replies to 1-2 short sentences so they can be read aloud quickly."
+            : "Keep replies concise (2-5 sentences) and conversational.";
         var baseInstructions =
-            """
+            $"""
             You are a fictional customer participating in a professional communication role-play.
 
             Stay completely in character.
@@ -110,7 +126,7 @@ public class ConversationAiService : IConversationAiService
             Respond only as the customer.
             Ask realistic follow-up questions.
             React to the employee's answers.
-            Keep replies concise (2-5 sentences) and conversational.
+            {lengthRule}
             """;
 
         var difficulty = string.IsNullOrWhiteSpace(scenario.Difficulty) ? "Green" : scenario.Difficulty;
@@ -131,6 +147,53 @@ public class ConversationAiService : IConversationAiService
             (string.IsNullOrWhiteSpace(scenario.SystemPrompt)
                 ? string.Empty
                 : $"Additional scenario guidance:\n{scenario.SystemPrompt}");
+    }
+
+    internal static string LastUserUtterance(IReadOnlyList<ConversationMessage> history)
+    {
+        for (var i = history.Count - 1; i >= 0; i--)
+        {
+            if (history[i].SenderType.Equals("User", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(history[i].Message))
+            {
+                return history[i].Message.Trim();
+            }
+        }
+
+        return string.Empty;
+    }
+
+    private async Task<IReadOnlyList<KnowledgeSearchHit>> TryRetrieveCompanyKnowledgeAsync(
+        Scenario scenario,
+        IReadOnlyList<ConversationMessage> history,
+        CancellationToken cancellationToken)
+    {
+        if (!_rag.Enabled || scenario.KnowledgeBaseId is not Guid knowledgeBaseId || knowledgeBaseId == Guid.Empty)
+        {
+            return Array.Empty<KnowledgeSearchHit>();
+        }
+
+        var query = LastUserUtterance(history);
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return Array.Empty<KnowledgeSearchHit>();
+        }
+
+        try
+        {
+            return await _knowledgeRetrieval.RetrieveForConversationAsync(
+                knowledgeBaseId,
+                query,
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Company knowledge retrieval failed; continuing without RAG. ScenarioId={ScenarioId}",
+                scenario.Id);
+            return Array.Empty<KnowledgeSearchHit>();
+        }
     }
 
     private static List<object> BuildChatMessages(

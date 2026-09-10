@@ -1,0 +1,284 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using WaiCoach.TeamsLiveMediaWorker.Configuration;
+using WaiCoach.TeamsLiveMediaWorker.Models;
+using WaiCoach.TeamsLiveMediaWorker.Services;
+
+namespace WaiCoach.TeamsLiveMediaWorker.Tests;
+
+public sealed class LiveAudioPipelineTests
+{
+    [Fact]
+    public async Task IncomingAudio_IsPassedToSpeechSession()
+    {
+        var speech = new FakeSpeechSession();
+        var transport = new FakeTeamsAudioTransport();
+        var pipeline = CreatePipeline(speech, new FakeConversation(), new FakeTts());
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var running = pipeline.RunAsync(transport, cts.Token);
+
+        await WaitUntilAsync(() => speech.Started, cts.Token);
+        var frame = new byte[PcmFrameAssembler.Pcm16KMono20MsBytes];
+        transport.RaisePcm(frame);
+        await WaitUntilAsync(() => speech.Written.Count > 0, cts.Token);
+
+        Assert.True(speech.Started);
+        Assert.Equal(frame.Length, speech.Written[0].Length);
+
+        cts.Cancel();
+        await running;
+    }
+
+    [Fact]
+    public async Task FinalTranscript_TriggersAiThenTtsThenSendToTeams()
+    {
+        var speech = new FakeSpeechSession();
+        var conversation = new FakeConversation();
+        var tts = new FakeTts();
+        var transport = new FakeTeamsAudioTransport();
+        var pipeline = CreatePipeline(speech, conversation, tts);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var running = pipeline.RunAsync(transport, cts.Token);
+
+        await WaitUntilAsync(() => speech.Started, cts.Token);
+        speech.RaiseFinal("Let's start the kickoff.");
+        await WaitUntilAsync(() => transport.Sent.Count > 0, cts.Token);
+
+        Assert.Equal("Let's start the kickoff.", conversation.LastTranscript);
+        Assert.Equal(1, conversation.Calls);
+        Assert.Equal(1, tts.Calls);
+        Assert.Equal(conversation.Reply, tts.LastText);
+        Assert.NotEmpty(transport.Sent);
+
+        cts.Cancel();
+        await running;
+    }
+
+    [Fact]
+    public async Task ConcurrentFinals_DoNotRunAiInParallel()
+    {
+        var speech = new FakeSpeechSession();
+        var conversation = new FakeConversation { Delay = TimeSpan.FromMilliseconds(250) };
+        var transport = new FakeTeamsAudioTransport();
+        var pipeline = CreatePipeline(speech, conversation, new FakeTts());
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var running = pipeline.RunAsync(transport, cts.Token);
+
+        await WaitUntilAsync(() => speech.Started, cts.Token);
+        speech.RaiseFinal("First utterance from the learner.");
+        speech.RaiseFinal("Second utterance from the learner.");
+        await WaitUntilAsync(() => conversation.Calls >= 2, cts.Token);
+
+        Assert.Equal(1, conversation.MaxConcurrent);
+
+        cts.Cancel();
+        await running;
+    }
+
+    [Fact]
+    public async Task Disconnect_StopsPipelineAndCleansUpSpeech()
+    {
+        var speech = new FakeSpeechSession();
+        var transport = new FakeTeamsAudioTransport();
+        var pipeline = CreatePipeline(speech, new FakeConversation(), new FakeTts());
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var running = pipeline.RunAsync(transport, cts.Token);
+
+        await WaitUntilAsync(() => speech.Started, cts.Token);
+        transport.Detach();
+        await running.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(speech.Stopped || speech.Disposed);
+        Assert.False(transport.IsConnected);
+    }
+
+    [Fact]
+    public async Task MalformedAudio_IsNotWrittenToSpeech()
+    {
+        var speech = new FakeSpeechSession();
+        var transport = new FakeTeamsAudioTransport();
+        var pipeline = CreatePipeline(speech, new FakeConversation(), new FakeTts());
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var running = pipeline.RunAsync(transport, cts.Token);
+
+        await WaitUntilAsync(() => speech.Started, cts.Token);
+        transport.RaisePcm([1]);
+        transport.RaisePcm([]);
+        await Task.Delay(100);
+        Assert.Empty(speech.Written);
+
+        cts.Cancel();
+        await running;
+    }
+
+    private static LiveAudioPipeline CreatePipeline(
+        FakeSpeechSession speech,
+        ILiveConversation conversation,
+        ITextToSpeechService tts)
+        => new(
+            new StubSpeechFactory(speech),
+            tts,
+            conversation,
+            Options.Create(new TeamsMediaOptions
+            {
+                FrameDurationMilliseconds = 20,
+                RequestTimeoutSeconds = 30
+            }),
+            NullLogger<LiveAudioPipeline>.Instance);
+
+    private static async Task WaitUntilAsync(Func<bool> condition, CancellationToken cancellationToken)
+    {
+        while (!condition())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await Task.Delay(20, cancellationToken);
+        }
+    }
+
+    private sealed class StubSpeechFactory(FakeSpeechSession session) : ISpeechSessionFactory
+    {
+        public ISpeechSession Create(uint sampleRate = 16000) => session;
+    }
+
+    private sealed class FakeSpeechSession : ISpeechSession
+    {
+        public List<byte[]> Written { get; } = [];
+        public bool Started { get; private set; }
+        public bool Stopped { get; private set; }
+        public bool Disposed { get; private set; }
+
+        public event Action<string>? SpeechRecognized;
+#pragma warning disable CS0067
+        public event Action<string>? SpeechRecognizing;
+        public event Action<string>? RecognitionError;
+#pragma warning restore CS0067
+
+        public Task StartAsync()
+        {
+            Started = true;
+            return Task.CompletedTask;
+        }
+
+        public void WritePcm(byte[] pcm)
+        {
+            if (pcm is { Length: > 0 })
+            {
+                Written.Add(pcm);
+            }
+        }
+
+        public Task StopAsync()
+        {
+            Stopped = true;
+            return Task.CompletedTask;
+        }
+
+        public void CloseInput()
+        {
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Disposed = true;
+            return ValueTask.CompletedTask;
+        }
+
+        public void RaiseFinal(string text) => SpeechRecognized?.Invoke(text);
+    }
+
+    private sealed class FakeConversation : ILiveConversation
+    {
+        private int _calls;
+        private int _concurrent;
+
+        public Guid SessionId { get; } = Guid.NewGuid();
+        public int Calls => Volatile.Read(ref _calls);
+        public int MaxConcurrent { get; private set; }
+        public TimeSpan Delay { get; set; }
+        public string? LastTranscript { get; private set; }
+        public string Reply { get; set; } = "Hello from the customer.";
+
+        public async Task<ConversationTurnResult?> ReplyToTranscriptAsync(
+            string transcript,
+            CancellationToken cancellationToken = default)
+        {
+            LastTranscript = transcript;
+            Interlocked.Increment(ref _calls);
+            var current = Interlocked.Increment(ref _concurrent);
+            MaxConcurrent = Math.Max(MaxConcurrent, current);
+            try
+            {
+                if (Delay > TimeSpan.Zero)
+                {
+                    await Task.Delay(Delay, cancellationToken);
+                }
+
+                return new ConversationTurnResult
+                {
+                    SessionId = SessionId,
+                    UserText = transcript,
+                    AiText = Reply
+                };
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _concurrent);
+            }
+        }
+    }
+
+    // Keep Calls as a simple property used by tests; sync with _calls.
+    private sealed class FakeTts : ITextToSpeechService
+    {
+        public int Calls { get; private set; }
+        public string? LastText { get; private set; }
+        public byte[] Audio { get; set; } = new byte[PcmFrameAssembler.Pcm16KMono20MsBytes];
+
+        public Task<byte[]?> SynthesizePcmAsync(string text, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            LastText = text;
+            return Task.FromResult<byte[]?>(Audio);
+        }
+
+        public Task SynthesizeStreamingAsync(
+            string text,
+            Action<byte[]> onPcmChunk,
+            CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            LastText = text;
+            onPcmChunk(Audio);
+            return Task.CompletedTask;
+        }
+
+        public string WriteWavFile(byte[] pcm, int sampleRate = 16000, string fileName = "phase6.wav")
+            => fileName;
+    }
+
+    private sealed class FakeTeamsAudioTransport : ITeamsAudioTransport
+    {
+        public bool IsConnected { get; private set; } = true;
+        public bool IsPlaying { get; set; }
+        public List<byte[]> Sent { get; } = [];
+
+        public event Action<byte[]>? PcmReceived;
+        public event Action? Disconnected;
+
+        public Task WaitUntilSendReadyAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public bool TrySendFrame(byte[] pcmFrame, long timestamp)
+        {
+            Sent.Add(pcmFrame);
+            return true;
+        }
+
+        public void Detach()
+        {
+            IsConnected = false;
+            Disconnected?.Invoke();
+        }
+
+        public void RaisePcm(byte[] pcm) => PcmReceived?.Invoke(pcm);
+    }
+}

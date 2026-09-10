@@ -20,6 +20,8 @@ public class WaiCoachDbContext : DbContext
     public DbSet<Persona> Personas => Set<Persona>();
     public DbSet<Rubric> Rubrics => Set<Rubric>();
     public DbSet<MeetingSchedule> MeetingSchedules => Set<MeetingSchedule>();
+    public DbSet<KnowledgeBase> KnowledgeBases => Set<KnowledgeBase>();
+    public DbSet<KnowledgeDocument> KnowledgeDocuments => Set<KnowledgeDocument>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -92,6 +94,30 @@ public class WaiCoachDbContext : DbContext
                 .WithMany()
                 .HasForeignKey(e => e.RubricId)
                 .OnDelete(DeleteBehavior.SetNull);
+            entity.HasOne(e => e.KnowledgeBase)
+                .WithMany(k => k.Scenarios)
+                .HasForeignKey(e => e.KnowledgeBaseId)
+                .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<KnowledgeBase>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Name).HasMaxLength(200).IsRequired();
+            entity.Property(e => e.Description).HasMaxLength(1000).HasDefaultValue(string.Empty);
+            entity.HasMany(e => e.Documents)
+                .WithOne(d => d.KnowledgeBase)
+                .HasForeignKey(d => d.KnowledgeBaseId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<KnowledgeDocument>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.FileName).HasMaxLength(260).IsRequired();
+            entity.Property(e => e.ContentType).HasMaxLength(100).HasDefaultValue(string.Empty);
+            entity.Property(e => e.Status).HasMaxLength(50).HasDefaultValue("Pending");
+            entity.Property(e => e.ErrorMessage).HasMaxLength(1000);
         });
 
         modelBuilder.Entity<PracticeSession>(entity =>

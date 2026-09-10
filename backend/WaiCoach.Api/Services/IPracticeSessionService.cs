@@ -8,12 +8,14 @@ public interface IPracticeSessionService
     Task<PracticeSession> CreateWithOpeningAsync(
         Guid userId,
         Scenario scenario,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        bool spokenTurn = false);
 
     Task EnsureOpeningMessageAsync(
         PracticeSession session,
         Scenario scenario,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        bool spokenTurn = false);
 
     Task<FeedbackDto> CompleteWithFeedbackAsync(
         PracticeSession session,
@@ -27,5 +29,6 @@ public interface IPracticeSessionService
     Task<(ConversationMessage UserMessage, ConversationMessage AiMessage)> ReplyToUserAsync(
         PracticeSession session,
         string userText,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        bool spokenTurn = false);
 }

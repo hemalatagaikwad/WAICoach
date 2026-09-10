@@ -27,7 +27,8 @@ public class PracticeSessionService : IPracticeSessionService
     public async Task<PracticeSession> CreateWithOpeningAsync(
         Guid userId,
         Scenario scenario,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool spokenTurn = false)
     {
         var session = new PracticeSession
         {
@@ -39,14 +40,15 @@ public class PracticeSessionService : IPracticeSessionService
         };
 
         _db.PracticeSessions.Add(session);
-        await EnsureOpeningMessageAsync(session, scenario, cancellationToken);
+        await EnsureOpeningMessageAsync(session, scenario, cancellationToken, spokenTurn);
         return session;
     }
 
     public async Task EnsureOpeningMessageAsync(
         PracticeSession session,
         Scenario scenario,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool spokenTurn = false)
     {
         var hasMessages = session.Messages.Count > 0
             || await _db.ConversationMessages.AnyAsync(m => m.SessionId == session.Id, cancellationToken);
@@ -59,7 +61,8 @@ public class PracticeSessionService : IPracticeSessionService
         var openingMessage = await _conversationAiService.GenerateCustomerReplyAsync(
             scenario,
             Array.Empty<ConversationMessage>(),
-            cancellationToken);
+            cancellationToken,
+            spokenTurn);
 
         var aiMessage = new ConversationMessage
         {
@@ -151,7 +154,8 @@ public class PracticeSessionService : IPracticeSessionService
     public async Task<(ConversationMessage UserMessage, ConversationMessage AiMessage)> ReplyToUserAsync(
         PracticeSession session,
         string userText,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool spokenTurn = false)
     {
         var trimmed = userText.Trim();
         if (string.IsNullOrWhiteSpace(trimmed))
@@ -177,7 +181,8 @@ public class PracticeSessionService : IPracticeSessionService
         var aiReply = await _conversationAiService.GenerateCustomerReplyAsync(
             scenario,
             session.Messages.OrderBy(m => m.CreatedAt).ToList(),
-            cancellationToken);
+            cancellationToken,
+            spokenTurn);
 
         var aiMessage = new ConversationMessage
         {

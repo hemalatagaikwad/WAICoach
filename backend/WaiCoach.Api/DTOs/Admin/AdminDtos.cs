@@ -122,6 +122,7 @@ public class AdminScenarioDto
     public string CommunicationStyle { get; set; } = string.Empty;
     public Guid? PersonaId { get; set; }
     public Guid? RubricId { get; set; }
+    public Guid? KnowledgeBaseId { get; set; }
 }
 
 public class UpsertScenarioRequest
@@ -163,6 +164,7 @@ public class UpsertScenarioRequest
 
     public Guid? PersonaId { get; set; }
     public Guid? RubricId { get; set; }
+    public Guid? KnowledgeBaseId { get; set; }
 }
 
 public class GoldenRulesDto

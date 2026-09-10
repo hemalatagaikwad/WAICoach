@@ -26,8 +26,9 @@ public class TeamsMediaOptions
     public Guid TestUserId { get; set; }
 
     /// <summary>
-    /// When true, initialize Graph application-hosted media and try to play TTS into Teams.
+    /// When true, initialize Graph application-hosted media and send/receive live PCM in Teams.
     /// Requires Windows x64, a matching SSL cert, public FQDN, and UDP/TCP media ports.
+    /// Set via TeamsMedia:EnableLiveTeamsMedia, TeamsMedia__EnableLiveTeamsMedia, or EnableLiveTeamsMedia.
     /// </summary>
     public bool EnableLiveTeamsMedia { get; set; }
 
@@ -36,6 +37,9 @@ public class TeamsMediaOptions
     public string CertificateThumbprint { get; set; } = string.Empty;
 
     public string ServiceFqdn { get; set; } = string.Empty;
+
+    /// <summary>Public IPv4 of this worker host. Empty = 0.0.0.0 (IPAddress.Any).</summary>
+    public string InstancePublicIpAddress { get; set; } = string.Empty;
 
     public int MediaInternalPort { get; set; } = 8445;
 

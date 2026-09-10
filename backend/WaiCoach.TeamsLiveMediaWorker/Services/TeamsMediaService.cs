@@ -1,14 +1,27 @@
 using System.Runtime.InteropServices;
 using Microsoft.Skype.Bots.Media;
+using WaiCoach.TeamsLiveMediaWorker.Models;
 
 namespace WaiCoach.TeamsLiveMediaWorker.Services;
 
-public sealed class TeamsMediaService
+public sealed class TeamsMediaService : ITeamsAudioTransport
 {
     private readonly ILogger<TeamsMediaService> _logger;
+    private readonly TaskCompletionSource _sendReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly IncomingVideoSubscriptionCoordinator _videoSubscriptions = new();
+    private readonly object _videoGate = new();
     private IAudioSocket? _audioSocket;
+    private IVideoSocket? _videoSocket;
+    private IVideoSocket? _outgoingVideoSocket;
+    private OutgoingVideoSession? _outgoingVideo;
+    private IncomingVideoPipeline? _videoPipeline;
+    private CancellationTokenSource? _videoPumpCts;
+    private Task? _videoPump;
     private Action<byte[]>? _incomingPcm;
     private int _isPlaying;
+    private int _receivedFrames;
+    private int _videoReceiveActive;
+    private string? _subscribedParticipantId;
 
     public TeamsMediaService(ILogger<TeamsMediaService> logger)
     {
@@ -17,47 +30,136 @@ public sealed class TeamsMediaService
 
     public bool HasLiveSocket => _audioSocket is not null;
 
+    public bool IsConnected => _audioSocket is not null;
+
+    public bool HasVideoSocket => _videoSocket is not null;
+
+    public bool HasOutgoingVideoSocket => _outgoingVideoSocket is not null;
+
+    public bool IsVideoSendActive => _outgoingVideo?.IsSendActive == true;
+
+    public int OutgoingVideoSentCount => _outgoingVideo?.SentCount ?? 0;
+
+    public bool IsVideoReceiveActive => Volatile.Read(ref _videoReceiveActive) == 1;
+
+    public IncomingVideoPipeline? VideoPipeline => _videoPipeline;
+
+    public IncomingVideoSubscriptionCoordinator VideoSubscriptions => _videoSubscriptions;
+
     public bool IsPlaying
     {
         get => Volatile.Read(ref _isPlaying) == 1;
         set => Volatile.Write(ref _isPlaying, value ? 1 : 0);
     }
 
-    public void Attach(IAudioSocket? socket)
+    public event Action<byte[]>? PcmReceived;
+
+    public event Action? Disconnected;
+
+    public event Action? VideoReceiveBecameActive;
+
+    public void Attach(IAudioSocket? socket) => Attach(socket, videoSocket: null);
+
+    public void Attach(IAudioSocket? audioSocket, IVideoSocket? videoSocket)
+        => Attach(audioSocket, videoSocket, null);
+
+    public void Attach(IAudioSocket? audioSocket, IVideoSocket? receiveVideoSocket, IVideoSocket? sendVideoSocket)
     {
-        if (_audioSocket is not null)
+        AttachAudio(audioSocket);
+        AttachVideo(receiveVideoSocket);
+        AttachOutgoingVideo(sendVideoSocket);
+    }
+
+    public void Detach() => Attach(null, null, null);
+
+    private void AttachAudio(IAudioSocket? audioSocket)
+    {
+        var previous = _audioSocket;
+        if (previous is not null)
         {
-            _audioSocket.AudioMediaReceived -= OnAudioMediaReceived;
+            previous.AudioMediaReceived -= OnAudioMediaReceived;
+            previous.AudioSendStatusChanged -= OnAudioSendStatusChanged;
         }
 
-        _audioSocket = socket;
+        _audioSocket = audioSocket;
         if (_audioSocket is not null)
         {
             _audioSocket.AudioMediaReceived += OnAudioMediaReceived;
-            _logger.LogInformation("Phase 7: Teams audio socket attached (Pcm16K send/recv).");
+            _audioSocket.AudioSendStatusChanged += OnAudioSendStatusChanged;
+            _logger.LogInformation("Media socket connected (Pcm16K send/recv).");
+        }
+        else if (previous is not null)
+        {
+            _logger.LogInformation("Media socket disconnected.");
+            try
+            {
+                Disconnected?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Media disconnect handler failed.");
+            }
         }
         else
         {
-            _logger.LogInformation("Phase 7: no Teams audio socket attached.");
+            _logger.LogInformation("No Teams audio socket attached.");
         }
     }
 
     public void SetIncomingHandler(Action<byte[]>? handler) => _incomingPcm = handler;
+
+    public Task WaitUntilSendReadyAsync(CancellationToken cancellationToken)
+    {
+        if (_audioSocket is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        return _sendReady.Task.WaitAsync(TimeSpan.FromSeconds(45), cancellationToken);
+    }
+
+    public bool TrySendFrame(byte[] pcmFrame, long timestamp)
+    {
+        var socket = _audioSocket;
+        if (socket is null || pcmFrame is not { Length: > 0 })
+        {
+            return false;
+        }
+
+        if (pcmFrame.Length % 2 != 0)
+        {
+            _logger.LogWarning("Refusing to send malformed PCM frame of {Bytes} bytes.", pcmFrame.Length);
+            return false;
+        }
+
+        try
+        {
+            using var buffer = new PcmAudioSendBuffer(pcmFrame, timestamp);
+            socket.Send(buffer);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to send audio to Teams.");
+            return false;
+        }
+    }
 
     public async Task SendPcmAsync(byte[] pcm, int frameDurationMs, CancellationToken cancellationToken = default)
     {
         if (_audioSocket is null)
         {
             _logger.LogWarning(
-                "Phase 7 skipped sending TTS to Teams. Set TeamsMedia:EnableLiveTeamsMedia=true and complete cert/FQDN/media ports on a Windows x64 host. Existing Call learner / Add AI were not changed.");
+                "Skipped sending TTS to Teams because live media is off or the socket is not attached. Set EnableLiveTeamsMedia=true with cert/FQDN/media ports on a Windows x64 host.");
             return;
         }
 
         IsPlaying = true;
         try
         {
+            await WaitUntilSendReadyAsync(cancellationToken).ConfigureAwait(false);
             var frameBytes = 16000 * 2 * Math.Max(10, frameDurationMs) / 1000;
-            long timestamp = 0;
+            long timestamp = DateTime.UtcNow.Ticks;
             var offset = 0;
             var sent = 0;
             while (offset < pcm.Length)
@@ -66,15 +168,18 @@ public sealed class TeamsMediaService
                 var length = Math.Min(frameBytes, pcm.Length - offset);
                 var slice = new byte[frameBytes];
                 Buffer.BlockCopy(pcm, offset, slice, 0, length);
-                using var buffer = new PcmAudioSendBuffer(slice, timestamp);
-                _audioSocket.Send(buffer);
+                if (!TrySendFrame(slice, timestamp))
+                {
+                    break;
+                }
+
                 timestamp += frameDurationMs * 10_000L;
                 offset += length;
                 sent++;
                 await Task.Delay(frameDurationMs, cancellationToken).ConfigureAwait(false);
             }
 
-            _logger.LogInformation("Phase 7 sent {Frames} PCM frames into the Teams audio socket.", sent);
+            _logger.LogInformation("Audio sent to Teams. frames={Frames}", sent);
         }
         finally
         {
@@ -82,19 +187,354 @@ public sealed class TeamsMediaService
         }
     }
 
-    private void OnAudioMediaReceived(object? sender, AudioMediaReceivedEventArgs e)
+    public void ApplyVideoSubscription(VideoSubscriptionChange change)
     {
         try
         {
-            if (IsPlaying || _incomingPcm is null || e.Buffer.Length <= 0)
+            switch (change.Action)
+            {
+                case VideoSubscriptionAction.None:
+                    return;
+                case VideoSubscriptionAction.Unsubscribe:
+                    UnsubscribeVideo(change.ParticipantId, "roster");
+                    return;
+                case VideoSubscriptionAction.Replace:
+                    UnsubscribeVideo(_subscribedParticipantId, "replace");
+                    TrySubscribeVideo(change.MediaSourceId, change.ParticipantId);
+                    return;
+                case VideoSubscriptionAction.Subscribe:
+                    TrySubscribeVideo(change.MediaSourceId, change.ParticipantId);
+                    return;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Incoming video subscription failed; audio continues.");
+        }
+    }
+
+    public bool TrySubscribeVideo(uint mediaSourceId, string? participantId)
+    {
+        lock (_videoGate)
+        {
+            var socket = _videoSocket;
+            if (socket is null)
+            {
+                _logger.LogDebug("Skipping video subscribe; video socket is not attached.");
+                return false;
+            }
+
+            if (!IsVideoReceiveActive)
+            {
+                _logger.LogInformation(
+                    "Video socket is not active yet; will subscribe when receive status is Active. participantId={ParticipantId} mediaSourceId={MediaSourceId}",
+                    participantId,
+                    mediaSourceId);
+                return false;
+            }
+
+            try
+            {
+                socket.Subscribe(VideoResolution.HD720p, mediaSourceId);
+                _subscribedParticipantId = participantId;
+                _logger.LogInformation(
+                    "Participant subscribed. participantId={ParticipantId} mediaSourceId={MediaSourceId} preferredResolution={Resolution}",
+                    participantId,
+                    mediaSourceId,
+                    VideoResolution.HD720p);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Participant video subscribe failed; audio continues. participantId={ParticipantId} mediaSourceId={MediaSourceId}",
+                    participantId,
+                    mediaSourceId);
+                return false;
+            }
+        }
+    }
+
+    public void UnsubscribeVideo(string? participantId, string reason)
+    {
+        lock (_videoGate)
+        {
+            var socket = _videoSocket;
+            if (socket is null)
+            {
+                _subscribedParticipantId = null;
+                return;
+            }
+
+            try
+            {
+                socket.Unsubscribe();
+                _logger.LogInformation(
+                    "Participant unsubscribed. participantId={ParticipantId} reason={Reason}",
+                    participantId ?? _subscribedParticipantId,
+                    reason);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Video unsubscribe failed; audio continues.");
+            }
+            finally
+            {
+                _subscribedParticipantId = null;
+            }
+        }
+    }
+
+    private void AttachVideo(IVideoSocket? videoSocket)
+    {
+        try
+        {
+            StopVideoPump();
+            var previous = _videoSocket;
+            if (previous is not null)
+            {
+                previous.VideoMediaReceived -= OnVideoMediaReceived;
+                previous.VideoReceiveStatusChanged -= OnVideoReceiveStatusChanged;
+                previous.MediaStreamFailure -= OnVideoMediaStreamFailure;
+                try
+                {
+                    previous.Unsubscribe();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "Video unsubscribe during detach failed.");
+                }
+            }
+
+            Volatile.Write(ref _videoReceiveActive, 0);
+            _subscribedParticipantId = null;
+            _videoSubscriptions.Reset();
+            _videoSocket = videoSocket;
+
+            if (_videoSocket is null)
+            {
+                if (previous is not null)
+                {
+                    _logger.LogInformation("Video socket disconnected.");
+                }
+
+                return;
+            }
+
+            _videoSocket.VideoMediaReceived += OnVideoMediaReceived;
+            _videoSocket.VideoReceiveStatusChanged += OnVideoReceiveStatusChanged;
+            _videoSocket.MediaStreamFailure += OnVideoMediaStreamFailure;
+            _logger.LogInformation(
+                "Video socket created. socketId={SocketId} direction=Recvonly color=NV12 mediaType=Video",
+                _videoSocket.SocketId);
+
+            _videoPipeline = new IncomingVideoPipeline(_logger);
+            _videoPumpCts = new CancellationTokenSource();
+            var ct = _videoPumpCts.Token;
+            var pipeline = _videoPipeline;
+            _videoPump = Task.Run(() => pipeline.RunAsync(ct), ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Incoming video socket attach failed; audio continues.");
+            _videoSocket = null;
+        }
+    }
+
+    private void AttachOutgoingVideo(IVideoSocket? sendVideoSocket)
+    {
+        try
+        {
+            _outgoingVideo?.Dispose();
+            _outgoingVideo = null;
+            _outgoingVideoSocket = sendVideoSocket;
+            if (sendVideoSocket is null)
             {
                 return;
             }
 
+            if (!WindowsMediaFoundationH264Encoder.TryCreate(_logger, out var encoder) || !encoder.IsAvailable)
+            {
+                encoder.Dispose();
+                _logger.LogWarning(
+                    "Outgoing H.264 test video encoder is unavailable; the send socket will stay silent and audio continues.");
+                return;
+            }
+
+            _outgoingVideo = new OutgoingVideoSession(encoder, _logger);
+            _outgoingVideo.Attach(sendVideoSocket);
+            _logger.LogInformation(
+                "Outgoing video socket created. socketId={SocketId} direction=Sendonly format={Format} mediaType=Video",
+                sendVideoSocket.SocketId,
+                OutgoingVideoSocketSettings.PrimarySendFormat);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Outgoing video socket attach failed; audio continues.");
+            _outgoingVideo?.Dispose();
+            _outgoingVideo = null;
+            _outgoingVideoSocket = null;
+        }
+    }
+
+    private void StopVideoPump()
+    {
+        try
+        {
+            _videoPipeline?.Complete();
+            _videoPumpCts?.Cancel();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Stopping the incoming video pump failed.");
+        }
+
+        _videoPumpCts?.Dispose();
+        _videoPumpCts = null;
+        _videoPump = null;
+        _videoPipeline = null;
+    }
+
+    private void OnVideoReceiveStatusChanged(object? sender, VideoReceiveStatusChangedEventArgs e)
+    {
+        try
+        {
+            var active = e.MediaReceiveStatus == MediaReceiveStatus.Active;
+            Volatile.Write(ref _videoReceiveActive, active ? 1 : 0);
+            if (active)
+            {
+                _logger.LogInformation(
+                    "Video socket active. socketId={SocketId} mediaType={MediaType}",
+                    e.SocketId,
+                    e.MediaType);
+                try
+                {
+                    VideoReceiveBecameActive?.Invoke();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "VideoReceiveBecameActive handler failed.");
+                }
+            }
+            else
+            {
+                _logger.LogInformation(
+                    "Video socket inactive; subscription is not allowed. socketId={SocketId}",
+                    e.SocketId);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Video receive status handler failed; audio continues.");
+        }
+    }
+
+    private void OnVideoMediaStreamFailure(object? sender, MediaStreamFailureEventArgs e)
+    {
+        _logger.LogWarning(
+            "Incoming video stream failed; audio continues. socketId={SocketId}",
+            _videoSocket?.SocketId);
+    }
+
+    private void OnVideoMediaReceived(object? sender, VideoMediaReceivedEventArgs e)
+    {
+        try
+        {
+            var format = e.Buffer.VideoFormat;
+            var frame = new IncomingVideoFrame(
+                Width: format?.Width ?? 0,
+                Height: format?.Height ?? 0,
+                ColorFormat: format?.VideoColorFormat.ToString() ?? "unknown",
+                FrameRate: format?.FrameRate,
+                Timestamp: e.Buffer.Timestamp,
+                MediaSourceId: e.Buffer.MediaSourceId,
+                SocketId: e.SocketId,
+                ParticipantId: _subscribedParticipantId);
+            _videoPipeline?.TryEnqueue(frame);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Incoming video frame metadata extract failed; audio continues.");
+        }
+        finally
+        {
+            try
+            {
+                e.Buffer.Dispose();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Disposing an incoming video buffer failed.");
+            }
+        }
+    }
+
+    private void OnAudioSendStatusChanged(object? sender, AudioSendStatusChangedEventArgs e)
+    {
+        _logger.LogInformation("Teams audio send status is {Status}.", e.MediaSendStatus);
+        if (e.MediaSendStatus == MediaSendStatus.Active)
+        {
+            _sendReady.TrySetResult();
+        }
+        else if (e.MediaSendStatus == MediaSendStatus.Inactive)
+        {
+            _logger.LogInformation("Teams audio send became inactive.");
+        }
+    }
+
+    private void OnAudioMediaReceived(object? sender, AudioMediaReceivedEventArgs e)
+    {
+        try
+        {
+            if (e.Buffer.Length <= 0)
+            {
+                return;
+            }
+
+            if (e.Buffer.AudioFormat != AudioFormat.Pcm16K)
+            {
+                var count = Interlocked.Increment(ref _receivedFrames);
+                if (count == 1 || count % 250 == 0)
+                {
+                    _logger.LogWarning(
+                        "Ignoring unsupported Teams audio format {Format}.",
+                        e.Buffer.AudioFormat);
+                }
+
+                return;
+            }
+
             var length = (int)e.Buffer.Length;
+            if (length % 2 != 0)
+            {
+                return;
+            }
+
             var pcm = new byte[length];
             Marshal.Copy(e.Buffer.Data, pcm, 0, length);
-            _incomingPcm(pcm);
+
+            try
+            {
+                PcmReceived?.Invoke(pcm);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Incoming PCM handler failed.");
+            }
+
+            try
+            {
+                _incomingPcm?.Invoke(pcm);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Legacy incoming PCM handler failed.");
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to copy an incoming Teams audio frame.");
         }
         finally
         {

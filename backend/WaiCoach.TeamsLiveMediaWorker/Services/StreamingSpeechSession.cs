@@ -7,15 +7,20 @@ namespace WaiCoach.TeamsLiveMediaWorker.Services;
 /// <summary>
 /// Copied from WaiCoach.Api StreamingSpeechSession so the worker does not reference the web project.
 /// </summary>
-public sealed class StreamingSpeechSession : IAsyncDisposable
+public sealed class StreamingSpeechSession : ISpeechSession
 {
     private readonly PushAudioInputStream _pushStream;
     private readonly SpeechRecognizer _recognizer;
     private readonly ILogger _logger;
     private readonly TaskCompletionSource _sessionStopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _started;
+    private int _closed;
 
     public event Action<string>? SpeechRecognized;
+
+    public event Action<string>? SpeechRecognizing;
+
+    public event Action<string>? RecognitionError;
 
     public bool IsPlaying { get; set; }
 
@@ -30,9 +35,34 @@ public sealed class StreamingSpeechSession : IAsyncDisposable
         var audioConfig = AudioConfig.FromStreamInput(_pushStream);
         _recognizer = new SpeechRecognizer(config, audioConfig);
 
+        _recognizer.Recognizing += (_, e) =>
+        {
+            if (IsPlaying || e.Result.Reason != ResultReason.RecognizingSpeech)
+            {
+                return;
+            }
+
+            var text = e.Result.Text?.Trim();
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                SpeechRecognizing?.Invoke(text);
+            }
+        };
+
         _recognizer.Recognized += (_, e) =>
         {
-            if (IsPlaying || e.Result.Reason != ResultReason.RecognizedSpeech)
+            if (IsPlaying)
+            {
+                return;
+            }
+
+            if (e.Result.Reason == ResultReason.NoMatch)
+            {
+                _logger.LogDebug("STT silence / no-match.");
+                return;
+            }
+
+            if (e.Result.Reason != ResultReason.RecognizedSpeech)
             {
                 return;
             }
@@ -48,7 +78,11 @@ public sealed class StreamingSpeechSession : IAsyncDisposable
         {
             if (e.Reason == CancellationReason.Error)
             {
-                _logger.LogWarning("Call STT canceled: {Details}", e.ErrorDetails);
+                var details = string.IsNullOrWhiteSpace(e.ErrorDetails)
+                    ? e.ErrorCode.ToString()
+                    : e.ErrorDetails;
+                _logger.LogWarning("Speech recognition canceled: {Details}", details);
+                RecognitionError?.Invoke(details);
             }
 
             _sessionStopped.TrySetResult();
@@ -69,9 +103,27 @@ public sealed class StreamingSpeechSession : IAsyncDisposable
 
     public void WritePcm(byte[] pcm)
     {
-        if (pcm is { Length: > 0 })
+        if (pcm is not { Length: > 0 } || Volatile.Read(ref _closed) == 1)
+        {
+            return;
+        }
+
+        if (pcm.Length % 2 != 0)
+        {
+            _logger.LogDebug("Ignoring malformed PCM frame of {Bytes} bytes (odd length).", pcm.Length);
+            return;
+        }
+
+        try
         {
             _pushStream.Write(pcm);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (InvalidOperationException ex)
+        {
+            _logger.LogDebug(ex, "STT push stream rejected audio (session already closed).");
         }
     }
 
@@ -85,7 +137,19 @@ public sealed class StreamingSpeechSession : IAsyncDisposable
 
     public void CloseInput()
     {
-        _pushStream.Close();
+        if (Interlocked.Exchange(ref _closed, 1) == 1)
+        {
+            return;
+        }
+
+        try
+        {
+            _pushStream.Close();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Closing STT input failed.");
+        }
     }
 
     public Task WaitUntilStoppedAsync(CancellationToken cancellationToken)
@@ -105,6 +169,7 @@ public sealed class StreamingSpeechSession : IAsyncDisposable
             _logger.LogDebug(ex, "Stopping speech recognizer failed.");
         }
 
+        CloseInput();
         _recognizer.Dispose();
         _pushStream.Dispose();
     }

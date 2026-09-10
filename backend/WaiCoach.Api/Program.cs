@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using WaiCoach.Api.Data;
 using WaiCoach.Api.Options;
 using WaiCoach.Api.Services;
+using WaiCoach.Api.Services.Knowledge;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -29,6 +30,8 @@ builder.Services.Configure<TeamsBotNotificationOptions>(
     builder.Configuration.GetSection(TeamsBotNotificationOptions.SectionName));
 builder.Services.Configure<LiveMediaWorkerOptions>(
     builder.Configuration.GetSection(LiveMediaWorkerOptions.SectionName));
+builder.Services.Configure<RagOptions>(builder.Configuration.GetSection(RagOptions.SectionName));
+builder.Services.Configure<AzureSearchOptions>(builder.Configuration.GetSection(AzureSearchOptions.SectionName));
 
 builder.Services.AddDbContext<WaiCoachDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
@@ -59,6 +62,13 @@ builder.Services.AddHttpClient<IFeedbackAiService, FeedbackAiService>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(90);
 });
+builder.Services.AddHttpClient<IEmbeddingService, AzureOpenAIEmbeddingService>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(60);
+});
+builder.Services.AddSingleton<IKnowledgeSearchService, AzureAiSearchClient>();
+builder.Services.AddScoped<IKnowledgeRetrievalService, KnowledgeRetrievalService>();
+builder.Services.AddScoped<IKnowledgeIngestionService, KnowledgeIngestionService>();
 
 builder.Services.AddCors(options =>
 {

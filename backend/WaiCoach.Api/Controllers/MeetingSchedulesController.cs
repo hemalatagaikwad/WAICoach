@@ -417,7 +417,11 @@ public class MeetingSchedulesController : ControllerBase
 
             if (existing is not null)
             {
-                await _practiceSessionService.EnsureOpeningMessageAsync(existing, meeting.Scenario, cancellationToken);
+                await _practiceSessionService.EnsureOpeningMessageAsync(
+                    existing,
+                    meeting.Scenario,
+                    cancellationToken,
+                    spokenTurn: true);
             }
 
             meeting.Status = "InProgress";
@@ -428,7 +432,8 @@ public class MeetingSchedulesController : ControllerBase
         var session = await _practiceSessionService.CreateWithOpeningAsync(
             meeting.UserId,
             meeting.Scenario,
-            cancellationToken);
+            cancellationToken,
+            spokenTurn: true);
 
         meeting.SessionId = session.Id;
         meeting.Status = "InProgress";

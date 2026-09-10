@@ -86,6 +86,15 @@ public class AdminScenariosController : ControllerBase
             return BadRequest(new { message = "Difficulty must be Green, Yellow, or Red." });
         }
 
+        if (request.KnowledgeBaseId is Guid knowledgeBaseId)
+        {
+            var kbExists = await _db.KnowledgeBases.AnyAsync(k => k.Id == knowledgeBaseId, cancellationToken);
+            if (!kbExists)
+            {
+                return BadRequest(new { message = "Knowledge base not found." });
+            }
+        }
+
         var scenario = MapToEntity(new Scenario { Id = Guid.NewGuid() }, request);
         _db.Scenarios.Add(scenario);
         await _db.SaveChangesAsync(cancellationToken);
@@ -108,6 +117,15 @@ public class AdminScenariosController : ControllerBase
         if (!IsValidDifficulty(request.Difficulty))
         {
             return BadRequest(new { message = "Difficulty must be Green, Yellow, or Red." });
+        }
+
+        if (request.KnowledgeBaseId is Guid knowledgeBaseId)
+        {
+            var kbExists = await _db.KnowledgeBases.AnyAsync(k => k.Id == knowledgeBaseId, cancellationToken);
+            if (!kbExists)
+            {
+                return BadRequest(new { message = "Knowledge base not found." });
+            }
         }
 
         var scenario = await _db.Scenarios.FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
@@ -224,6 +242,7 @@ public class AdminScenariosController : ControllerBase
         scenario.CommunicationStyle = request.CommunicationStyle?.Trim() ?? string.Empty;
         scenario.PersonaId = request.PersonaId;
         scenario.RubricId = request.RubricId;
+        scenario.KnowledgeBaseId = request.KnowledgeBaseId;
         return scenario;
     }
 }

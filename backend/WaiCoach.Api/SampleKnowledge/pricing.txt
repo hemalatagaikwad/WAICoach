@@ -1,0 +1,4 @@
+Acme Cloud pricing for the current fiscal year:
+- Team plan is $12 per user per month.
+- Enterprise seats cost $40 per user per month and include SSO.
+- Professional services are quoted separately.

@@ -1,13 +1,14 @@
 using Microsoft.CognitiveServices.Speech;
+using Microsoft.CognitiveServices.Speech.Audio;
 using Microsoft.Extensions.Options;
 using WaiCoach.TeamsLiveMediaWorker.Configuration;
 
 namespace WaiCoach.TeamsLiveMediaWorker.Services;
 
 /// <summary>
-/// Azure Speech TTS to 16 kHz 16-bit mono PCM. Does not send audio to Teams (Phase 7).
+/// Azure Speech TTS to 16 kHz 16-bit mono PCM for the Teams media socket.
 /// </summary>
-public sealed class TextToSpeechService
+public sealed class TextToSpeechService : ITextToSpeechService
 {
     private readonly AzureSpeechOptions _speech;
     private readonly IHostEnvironment _environment;
@@ -27,6 +28,43 @@ public sealed class TextToSpeechService
         !string.IsNullOrWhiteSpace(_speech.SubscriptionKey)
         && !string.IsNullOrWhiteSpace(_speech.Region);
 
+    public async Task SynthesizeStreamingAsync(
+        string text,
+        Action<byte[]> onPcmChunk,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(onPcmChunk);
+
+        if (!IsConfigured)
+        {
+            _logger.LogWarning("Azure Speech is not configured; skipping TTS.");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        try
+        {
+            await SynthesizeWithPushStreamAsync(text.Trim(), onPcmChunk, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Streaming TTS failed; falling back to buffered synthesis.");
+            var pcm = await SynthesizePcmAsync(text, cancellationToken).ConfigureAwait(false);
+            if (pcm is { Length: > 0 })
+            {
+                onPcmChunk(pcm);
+            }
+        }
+    }
+
     public async Task<byte[]?> SynthesizePcmAsync(string text, CancellationToken cancellationToken = default)
     {
         if (!IsConfigured)
@@ -40,22 +78,17 @@ public sealed class TextToSpeechService
             return null;
         }
 
-        var config = SpeechConfig.FromSubscription(_speech.SubscriptionKey, _speech.Region);
-        config.SpeechSynthesisVoiceName = string.IsNullOrWhiteSpace(_speech.VoiceName)
-            ? "en-US-JennyNeural"
-            : _speech.VoiceName;
-        config.SetSpeechSynthesisOutputFormat(SpeechSynthesisOutputFormat.Raw16Khz16BitMonoPcm);
-
+        var config = CreateSynthesisConfig();
         using var synthesizer = new SpeechSynthesizer(config, null);
         cancellationToken.ThrowIfCancellationRequested();
         using var result = await synthesizer.SpeakTextAsync(text.Trim()).ConfigureAwait(false);
         if (result.Reason != ResultReason.SynthesizingAudioCompleted || result.AudioData is not { Length: > 0 })
         {
-            _logger.LogWarning("TTS failed. Reason={Reason}", result.Reason);
+            LogSynthesisFailure(result);
             return null;
         }
 
-        _logger.LogInformation("Phase 6 TTS produced {Bytes} bytes of 16 kHz PCM.", result.AudioData.Length);
+        _logger.LogInformation("TTS produced {Bytes} bytes of 16 kHz PCM.", result.AudioData.Length);
         return result.AudioData;
     }
 
@@ -67,6 +100,69 @@ public sealed class TextToSpeechService
         File.WriteAllBytes(path, WrapWav(pcm, sampleRate));
         _logger.LogInformation("TTS WAV written to {Path}", path);
         return path;
+    }
+
+    private async Task SynthesizeWithPushStreamAsync(
+        string text,
+        Action<byte[]> onPcmChunk,
+        CancellationToken cancellationToken)
+    {
+        var config = CreateSynthesisConfig();
+        var callback = new StreamingTtsCallback(onPcmChunk, cancellationToken);
+        using var output = AudioOutputStream.CreatePushStream(callback);
+        using var audioConfig = AudioConfig.FromStreamOutput(output);
+        using var synthesizer = new SpeechSynthesizer(config, audioConfig);
+
+        using var registration = cancellationToken.Register(() =>
+        {
+            try
+            {
+                synthesizer.StopSpeakingAsync().GetAwaiter().GetResult();
+            }
+            catch
+            {
+                // Best-effort stop on cancel / disconnect.
+            }
+        });
+
+        using var result = await synthesizer.SpeakTextAsync(text).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (result.Reason == ResultReason.Canceled)
+        {
+            LogSynthesisFailure(result);
+            throw new InvalidOperationException("Azure Speech TTS was canceled.");
+        }
+
+        if (result.Reason != ResultReason.SynthesizingAudioCompleted)
+        {
+            LogSynthesisFailure(result);
+            throw new InvalidOperationException($"Azure Speech TTS failed ({result.Reason}).");
+        }
+    }
+
+    private SpeechConfig CreateSynthesisConfig()
+    {
+        var config = SpeechConfig.FromSubscription(_speech.SubscriptionKey, _speech.Region);
+        config.SpeechSynthesisVoiceName = string.IsNullOrWhiteSpace(_speech.VoiceName)
+            ? "en-US-JennyNeural"
+            : _speech.VoiceName;
+        config.SetSpeechSynthesisOutputFormat(SpeechSynthesisOutputFormat.Raw16Khz16BitMonoPcm);
+        return config;
+    }
+
+    private void LogSynthesisFailure(SpeechSynthesisResult result)
+    {
+        if (result.Reason == ResultReason.Canceled)
+        {
+            var cancellation = SpeechSynthesisCancellationDetails.FromResult(result);
+            _logger.LogWarning(
+                "TTS failed. Reason={Reason} ErrorCode={ErrorCode}",
+                cancellation.Reason,
+                cancellation.ErrorCode);
+            return;
+        }
+
+        _logger.LogWarning("TTS failed. Reason={Reason}", result.Reason);
     }
 
     private static byte[] WrapWav(byte[] pcm, int sampleRate)
@@ -94,5 +190,28 @@ public sealed class TextToSpeechService
         Buffer.BlockCopy(header, 0, wav, 0, 44);
         Buffer.BlockCopy(pcm, 0, wav, 44, pcm.Length);
         return wav;
+    }
+
+    private sealed class StreamingTtsCallback : PushAudioOutputStreamCallback
+    {
+        private readonly Action<byte[]> _onChunk;
+        private readonly CancellationToken _cancellationToken;
+
+        public StreamingTtsCallback(Action<byte[]> onChunk, CancellationToken cancellationToken)
+        {
+            _onChunk = onChunk;
+            _cancellationToken = cancellationToken;
+        }
+
+        public override uint Write(byte[] dataBuffer)
+        {
+            if (_cancellationToken.IsCancellationRequested || dataBuffer is not { Length: > 0 })
+            {
+                return 0;
+            }
+
+            _onChunk(dataBuffer);
+            return (uint)dataBuffer.Length;
+        }
     }
 }

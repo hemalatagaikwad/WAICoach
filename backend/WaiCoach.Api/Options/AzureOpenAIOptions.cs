@@ -11,4 +11,13 @@ public class AzureOpenAIOptions
     public int MaxTokens { get; set; } = 1024;
     /// <summary>Used with the classic /openai/deployments/{{name}} URL.</summary>
     public string ApiVersion { get; set; } = "2024-08-01-preview";
+
+    /// <summary>Azure OpenAI embedding deployment name (e.g. text-embedding-3-small).</summary>
+    public string EmbeddingDeployment { get; set; } = string.Empty;
+
+    /// <summary>Optional override. Empty = use Endpoint.</summary>
+    public string EmbeddingEndpoint { get; set; } = string.Empty;
+
+    /// <summary>Vector size for the embedding deployment (1536 for ada-002 / 3-small).</summary>
+    public int EmbeddingDimensions { get; set; } = 1536;
 }

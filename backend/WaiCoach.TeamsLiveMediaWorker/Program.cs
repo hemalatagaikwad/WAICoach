@@ -15,6 +15,8 @@ foreach (var extra in DiscoverApiLocalSettings(builder.Environment.ContentRootPa
     builder.Configuration.AddJsonFile(extra, optional: true, reloadOnChange: true);
 }
 
+LiveMediaConfiguration.ApplyEnvironmentAliases(builder.Configuration);
+
 builder.Services.Configure<TeamsMediaOptions>(
     builder.Configuration.GetSection(TeamsMediaOptions.SectionName));
 builder.Services.Configure<AzureSpeechOptions>(
@@ -25,10 +27,17 @@ builder.Services.Configure<MicrosoftGraphOptions>(
 builder.Services.AddHttpClient<WaiCoachApiClient>();
 builder.Services.AddSingleton<AudioProcessor>();
 builder.Services.AddSingleton<TextToSpeechService>();
+builder.Services.AddSingleton<ITextToSpeechService>(sp => sp.GetRequiredService<TextToSpeechService>());
 builder.Services.AddSingleton<SpeechToTextService>();
+builder.Services.AddSingleton<ISpeechSessionFactory, StreamingSpeechSessionFactory>();
 builder.Services.AddSingleton<LiveConversationHost>();
+builder.Services.AddSingleton<ILiveConversation>(sp => sp.GetRequiredService<LiveConversationHost>());
 builder.Services.AddSingleton<TeamsMediaService>();
+builder.Services.AddSingleton<ITeamsAudioTransport>(sp => sp.GetRequiredService<TeamsMediaService>());
+builder.Services.AddSingleton<IGraphNotificationSigningKeySource, OpenIdConnectSigningKeySource>();
+builder.Services.AddSingleton<GraphNotificationJwtValidator>();
 builder.Services.AddSingleton<TeamsCallService>();
+builder.Services.AddSingleton<LiveAudioPipeline>();
 builder.Services.AddSingleton<LiveTurnLoop>();
 builder.Services.AddSingleton<LiveJoinQueue>();
 builder.Services.AddHostedService<Worker>();
@@ -46,7 +55,54 @@ app.MapPost("/internal/join/{meetingId:guid}", async (
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
+MapCallingCallback(app);
+
 app.Run();
+
+static void MapCallingCallback(WebApplication app)
+{
+    var configured = app.Configuration[$"{TeamsMediaOptions.SectionName}:NotificationUrl"];
+    var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "/api/calling" };
+    if (Uri.TryCreate(configured, UriKind.Absolute, out var uri)
+        && !string.IsNullOrWhiteSpace(uri.AbsolutePath)
+        && uri.AbsolutePath != "/")
+    {
+        paths.Add(uri.AbsolutePath.TrimEnd('/'));
+    }
+
+    async Task HandleAsync(
+        HttpContext context,
+        TeamsCallService calls,
+        GraphNotificationJwtValidator jwtValidator)
+    {
+        try
+        {
+            using var request = await GraphHttpAdapter.ToRequestMessageAsync(context.Request);
+            var validation = await jwtValidator.ValidateAuthorizationHeaderAsync(request, context.RequestAborted);
+            if (!validation.IsValid)
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                return;
+            }
+
+            using var response = await calls.ProcessNotificationAsync(request);
+            await GraphHttpAdapter.WriteResponseAsync(context, response);
+        }
+        catch (Exception ex)
+        {
+            var logger = context.RequestServices.GetRequiredService<ILoggerFactory>()
+                .CreateLogger("GraphCallingCallback");
+            logger.LogError(ex, "Graph calling notification failed.");
+            context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        }
+    }
+
+    foreach (var path in paths)
+    {
+        app.MapMethods(path, [HttpMethods.Get, HttpMethods.Post], HandleAsync);
+        app.MapMethods(path + "/{**rest}", [HttpMethods.Get, HttpMethods.Post], HandleAsync);
+    }
+}
 
 static IEnumerable<string> DiscoverApiLocalSettings(string contentRoot, string env)
 {
@@ -65,3 +121,5 @@ static IEnumerable<string> DiscoverApiLocalSettings(string contentRoot, string e
         }
     }
 }
+
+public partial class Program;

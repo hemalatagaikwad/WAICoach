@@ -19,9 +19,11 @@ public class Scenario
     public string CommunicationStyle { get; set; } = string.Empty;
     public Guid? PersonaId { get; set; }
     public Guid? RubricId { get; set; }
+    public Guid? KnowledgeBaseId { get; set; }
 
     public Persona? Persona { get; set; }
     public Rubric? Rubric { get; set; }
+    public KnowledgeBase? KnowledgeBase { get; set; }
     public ICollection<PracticeSession> PracticeSessions { get; set; } = new List<PracticeSession>();
     public ICollection<Enrollment> Enrollments { get; set; } = new List<Enrollment>();
 }

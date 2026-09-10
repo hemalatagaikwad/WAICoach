@@ -1,0 +1,3 @@
+Acme accepts returns of unopened hardware within 30 days of delivery.
+The customer must provide the original order number.
+Refunds are issued to the original payment method within 5 business days.

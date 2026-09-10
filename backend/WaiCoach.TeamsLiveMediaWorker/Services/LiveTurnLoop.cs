@@ -17,35 +17,35 @@ public sealed class LiveTurnLoop
 
     private readonly AudioProcessor _audio;
     private readonly SpeechToTextService _stt;
-    private readonly TextToSpeechService _tts;
+    private readonly ITextToSpeechService _tts;
     private readonly LiveConversationHost _conversation;
     private readonly TeamsMediaService _teamsMedia;
+    private readonly LiveAudioPipeline _livePipeline;
     private readonly TeamsMediaOptions _options;
     private readonly ILogger<LiveTurnLoop> _logger;
-    private readonly ILoggerFactory _loggerFactory;
     private readonly AzureSpeechOptions _speech;
     private readonly SemaphoreSlim _turnGate = new(1, 1);
 
     public LiveTurnLoop(
         AudioProcessor audio,
         SpeechToTextService stt,
-        TextToSpeechService tts,
+        ITextToSpeechService tts,
         LiveConversationHost conversation,
         TeamsMediaService teamsMedia,
+        LiveAudioPipeline livePipeline,
         IOptions<TeamsMediaOptions> options,
         IOptions<AzureSpeechOptions> speech,
-        ILogger<LiveTurnLoop> logger,
-        ILoggerFactory loggerFactory)
+        ILogger<LiveTurnLoop> logger)
     {
         _audio = audio;
         _stt = stt;
         _tts = tts;
         _conversation = conversation;
         _teamsMedia = teamsMedia;
+        _livePipeline = livePipeline;
         _options = options.Value;
         _speech = speech.Value;
         _logger = logger;
-        _loggerFactory = loggerFactory;
     }
 
     public async Task RunAsync(CancellationToken cancellationToken)
@@ -92,48 +92,13 @@ public sealed class LiveTurnLoop
     {
         if (string.IsNullOrWhiteSpace(_speech.SubscriptionKey))
         {
-            _logger.LogWarning("Phase 8 live listen needs Azure Speech keys.");
+            _logger.LogWarning("Live listen needs Azure Speech keys (AzureSpeech:SubscriptionKey and Region).");
             await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        await using var listen = new StreamingSpeechSession(
-            _speech,
-            _loggerFactory.CreateLogger<StreamingSpeechSession>());
-        listen.SpeechRecognized += text =>
-        {
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await HandleTranscriptAsync(text, 0, cancellationToken).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "Phase 8 live turn failed.");
-                }
-            }, CancellationToken.None);
-        };
-
-        _teamsMedia.SetIncomingHandler(pcm =>
-        {
-            if (!_teamsMedia.IsPlaying)
-            {
-                listen.WritePcm(pcm);
-            }
-        });
-
-        await listen.StartAsync().ConfigureAwait(false);
-        _logger.LogInformation("Phase 8 live multi-turn listening on the Teams audio socket. Speak, then wait for the AI; TTS echo is ignored via IsPlaying.");
-
-        try
-        {
-            await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            _teamsMedia.SetIncomingHandler(null);
-        }
+        _logger.LogInformation("Live multi-turn listening on the Teams audio socket.");
+        await _livePipeline.RunAsync(_teamsMedia, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task HandleTranscriptAsync(string transcript, int turnNumber, CancellationToken cancellationToken)

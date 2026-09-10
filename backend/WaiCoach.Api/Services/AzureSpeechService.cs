@@ -42,6 +42,10 @@ public class AzureSpeechService : ISpeechService
             // The SDK push stream expects raw PCM samples, so a RIFF/WAVE container
             // must be unwrapped and its fmt chunk used to describe the stream.
             var (pcm, sampleRate, bitsPerSample, channels) = ExtractPcm(audioContent);
+            if (bitsPerSample == 16 && channels == 1)
+            {
+                pcm = TrimPcm16Silence(pcm);
+            }
 
             using var streamFormat = AudioStreamFormat.GetWaveFormatPCM(sampleRate, bitsPerSample, channels);
             using var pushStream = AudioInputStream.CreatePushStream(streamFormat);
@@ -145,12 +149,13 @@ public class AzureSpeechService : ISpeechService
     public Task<byte[]> TextToSpeechWavAsync(
         string text,
         CancellationToken cancellationToken = default)
-        => SynthesizeAsync(text, SpeechSynthesisOutputFormat.Riff16Khz16BitMonoPcm, cancellationToken);
+        => SynthesizeAsync(text, SpeechSynthesisOutputFormat.Riff16Khz16BitMonoPcm, cancellationToken, fasterSpokenRate: true);
 
     private async Task<byte[]> SynthesizeAsync(
         string text,
         SpeechSynthesisOutputFormat format,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool fasterSpokenRate = false)
     {
         EnsureConfigured();
 
@@ -167,7 +172,8 @@ public class AzureSpeechService : ISpeechService
 
             using var synthesizer = new SpeechSynthesizer(speechConfig, null);
             cancellationToken.ThrowIfCancellationRequested();
-            using var result = await synthesizer.SpeakTextAsync(text.Trim()).ConfigureAwait(false);
+            var spoken = text.Trim();
+            using var result = await SpeakAsync(synthesizer, spoken, fasterSpokenRate).ConfigureAwait(false);
 
             switch (result.Reason)
             {
@@ -207,6 +213,30 @@ public class AzureSpeechService : ISpeechService
         }
     }
 
+    private async Task<SpeechSynthesisResult> SpeakAsync(
+        SpeechSynthesizer synthesizer,
+        string spoken,
+        bool fasterSpokenRate)
+    {
+        if (!fasterSpokenRate)
+        {
+            return await synthesizer.SpeakTextAsync(spoken).ConfigureAwait(false);
+        }
+
+        var ssml = await synthesizer
+            .SpeakSsmlAsync(BuildFasterSpeechSsml(spoken, _options.VoiceName, _options.Language))
+            .ConfigureAwait(false);
+
+        if (ssml.Reason == ResultReason.SynthesizingAudioCompleted && ssml.AudioData is { Length: > 0 })
+        {
+            return ssml;
+        }
+
+        _logger.LogWarning("Faster SSML TTS failed ({Reason}); falling back to plain text.", ssml.Reason);
+        ssml.Dispose();
+        return await synthesizer.SpeakTextAsync(spoken).ConfigureAwait(false);
+    }
+
     private sealed record CancelledRecognition(string ErrorCode, string Details);
 
     /// <summary>
@@ -221,8 +251,66 @@ public class AzureSpeechService : ISpeechService
     {
         var bytesPerSecond = sampleRate * channels * Math.Max(1, bitsPerSample / 8);
         var audioSeconds = bytesPerSecond == 0 ? 0 : pcmBytes / (double)bytesPerSecond;
-        return TimeSpan.FromSeconds(Math.Min(audioSeconds + 20, 180));
+        return TimeSpan.FromSeconds(Math.Min(audioSeconds + 8, 90));
     }
+
+    internal static string BuildFasterSpeechSsml(string text, string voiceName, string language)
+    {
+        var lang = string.IsNullOrWhiteSpace(language) ? "en-US" : language;
+        var voice = string.IsNullOrWhiteSpace(voiceName) ? "en-US-JennyNeural" : voiceName;
+        return
+            $"<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" xml:lang=\"{XmlEscape(lang)}\">" +
+            $"<voice name=\"{XmlEscape(voice)}\">" +
+            $"<prosody rate=\"+20%\">{XmlEscape(text)}</prosody>" +
+            "</voice></speak>";
+    }
+
+    internal static byte[] TrimPcm16Silence(byte[] pcm, int absThreshold = 512, int padSamples = 1600)
+    {
+        if (pcm.Length < 4 || pcm.Length % 2 != 0)
+        {
+            return pcm;
+        }
+
+        var samples = pcm.Length / 2;
+        var start = 0;
+        var end = samples - 1;
+
+        while (start < samples && Math.Abs(BitConverter.ToInt16(pcm, start * 2)) < absThreshold)
+        {
+            start++;
+        }
+
+        while (end > start && Math.Abs(BitConverter.ToInt16(pcm, end * 2)) < absThreshold)
+        {
+            end--;
+        }
+
+        if (start == 0 && end == samples - 1)
+        {
+            return pcm;
+        }
+
+        if (start >= end)
+        {
+            return pcm;
+        }
+
+        start = Math.Max(0, start - padSamples);
+        end = Math.Min(samples - 1, end + padSamples);
+        var count = (end - start + 1) * 2;
+        var trimmed = new byte[count];
+        Buffer.BlockCopy(pcm, start * 2, trimmed, 0, count);
+        return trimmed;
+    }
+
+    private static string XmlEscape(string value)
+        => value
+            .Replace("&", "&amp;")
+            .Replace("<", "&lt;")
+            .Replace(">", "&gt;")
+            .Replace("\"", "&quot;")
+            .Replace("'", "&apos;");
 
     private void EnsureConfigured()
     {

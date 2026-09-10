@@ -549,9 +549,10 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
                 return;
             }
 
-            var (_, ai) = await sessions.ReplyToUserAsync(meeting.PracticeSession, text);
+            var (_, ai) = await sessions.ReplyToUserAsync(meeting.PracticeSession, text, spokenTurn: true);
+            var playTask = PlayAsync(meeting.Id, meeting.AcsCallConnectionId, ai.Message, CancellationToken.None);
             await db.SaveChangesAsync();
-            await PlayAsync(meeting.Id, meeting.AcsCallConnectionId, ai.Message, CancellationToken.None);
+            await playTask;
         }
         catch (Exception ex)
         {
@@ -668,17 +669,34 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             return;
         }
 
-        if (odataType.Contains("recordOperation", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase))
+        if (odataType.Contains("recordOperation", StringComparison.OrdinalIgnoreCase))
         {
-            var location = ReadString(data, "recordingLocation");
-            var accessToken = ReadString(data, "recordingAccessToken");
-            await HandleGraphRecordingAsync(
-                resolvedMeetingId.Value,
-                callId,
-                location,
-                accessToken,
-                cancellationToken);
+            _logger.LogInformation(
+                "Graph record operation status={Status} for meeting {MeetingId} call {CallId}.",
+                status,
+                resolvedMeetingId,
+                callId);
+
+            if (string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase))
+            {
+                var location = ReadString(data, "recordingLocation");
+                var accessToken = ReadString(data, "recordingAccessToken");
+                await HandleGraphRecordingAsync(
+                    resolvedMeetingId.Value,
+                    callId,
+                    location,
+                    accessToken,
+                    cancellationToken);
+                return;
+            }
+
+            if (IsFinishedRecordStatus(status))
+            {
+                var runtime = _runtimes.GetOrAdd(resolvedMeetingId.Value, _ => new CallRuntime());
+                Interlocked.Increment(ref runtime.ListenGeneration);
+                Interlocked.Exchange(ref runtime.Listening, 0);
+                await StartGraphListenAsync(resolvedMeetingId.Value, callId, cancellationToken);
+            }
         }
     }
 
@@ -736,9 +754,15 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         try
         {
             MarkPlaying(meetingId, true);
+            var ttsStarted = System.Diagnostics.Stopwatch.StartNew();
             var audio = await _speechService.TextToSpeechWavAsync(text, cancellationToken);
             var id = _audioCache.Store(audio, "audio/wav");
             var mediaUri = $"{TrimBase(callbackBase)}/api/calls/audio/{id}";
+            _logger.LogInformation(
+                "TTS for meeting {MeetingId} took {ElapsedMs}ms ({Bytes} bytes)",
+                meetingId,
+                ttsStarted.ElapsedMilliseconds,
+                audio.Length);
 
             using var scope = _scopeFactory.CreateScope();
             var graph = scope.ServiceProvider.GetRequiredService<IGraphCalendarService>();
@@ -803,11 +827,13 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             return;
         }
 
+        var generation = Interlocked.Increment(ref runtime.ListenGeneration);
         try
         {
             using var scope = _scopeFactory.CreateScope();
             var graph = scope.ServiceProvider.GetRequiredService<IGraphCalendarService>();
             await graph.StartCallRecordingAsync(callId, meetingId.ToString(), cancellationToken);
+            ScheduleListenWatchdog(meetingId, callId, generation);
         }
         catch (Exception ex)
         {
@@ -834,6 +860,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         CancellationToken cancellationToken)
     {
         var runtime = _runtimes.GetOrAdd(meetingId, _ => new CallRuntime());
+        Interlocked.Increment(ref runtime.ListenGeneration);
         Interlocked.Exchange(ref runtime.Listening, 0);
 
         if (string.IsNullOrWhiteSpace(location))
@@ -862,7 +889,12 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             string text;
             try
             {
+                var sttStarted = System.Diagnostics.Stopwatch.StartNew();
                 text = await _speechService.SpeechToTextAsync(audio, "audio/wav", cancellationToken);
+                _logger.LogInformation(
+                    "STT for meeting {MeetingId} took {ElapsedMs}ms",
+                    meetingId,
+                    sttStarted.ElapsedMilliseconds);
             }
             catch (Exception ex)
             {
@@ -926,9 +958,16 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
                 return;
             }
 
-            var (_, ai) = await sessions.ReplyToUserAsync(meeting.PracticeSession, text);
+            var llmStarted = System.Diagnostics.Stopwatch.StartNew();
+            var (_, ai) = await sessions.ReplyToUserAsync(meeting.PracticeSession, text, spokenTurn: true);
+            _logger.LogInformation(
+                "Spoken LLM for meeting {MeetingId} took {ElapsedMs}ms ({Chars} chars)",
+                meetingId,
+                llmStarted.ElapsedMilliseconds,
+                ai.Message.Length);
+            var playTask = PlayGraphPromptAsync(meeting.Id, callId, ai.Message, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
-            await PlayGraphPromptAsync(meeting.Id, callId, ai.Message, cancellationToken);
+            await playTask;
         }
         catch (Exception ex)
         {
@@ -1116,7 +1155,11 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             return;
         }
 
-        var session = await sessions.CreateWithOpeningAsync(meeting.UserId, meeting.Scenario, cancellationToken);
+        var session = await sessions.CreateWithOpeningAsync(
+            meeting.UserId,
+            meeting.Scenario,
+            cancellationToken,
+            spokenTurn: true);
         meeting.SessionId = session.Id;
         meeting.Status = "InProgress";
         meeting.UpdatedAt = DateTime.UtcNow;
@@ -1132,6 +1175,52 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
 
         return Guid.TryParse(correlationId, out var fromCorrelation) ? fromCorrelation : null;
     }
+
+    private void ScheduleListenWatchdog(Guid meetingId, string callId, int generation)
+    {
+        var waitSeconds = Math.Clamp(_graphOptions.MaxTurnSeconds, 1, 60)
+            + Math.Clamp(_graphOptions.StartSilenceSeconds, 1, 30)
+            + 5;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(waitSeconds)).ConfigureAwait(false);
+                if (!_runtimes.TryGetValue(meetingId, out var runtime))
+                {
+                    return;
+                }
+
+                if (Volatile.Read(ref runtime.ListenGeneration) != generation
+                    || Volatile.Read(ref runtime.Listening) != 1)
+                {
+                    return;
+                }
+
+                if (_twoWayCalls.TryGetValue(callId, out var live) && !live)
+                {
+                    return;
+                }
+
+                _logger.LogWarning(
+                    "Graph listen timed out for meeting {MeetingId}; starting another listen so the coach can keep the conversation going.",
+                    meetingId);
+                Interlocked.Exchange(ref runtime.Listening, 0);
+                await StartGraphListenAsync(meetingId, callId, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Listen watchdog failed for meeting {MeetingId}.", meetingId);
+            }
+        });
+    }
+
+    private static bool IsFinishedRecordStatus(string? status)
+        => status is not null
+           && (status.Equals("failed", StringComparison.OrdinalIgnoreCase)
+               || status.Equals("timeout", StringComparison.OrdinalIgnoreCase)
+               || status.Equals("cancelled", StringComparison.OrdinalIgnoreCase)
+               || status.Equals("canceled", StringComparison.OrdinalIgnoreCase));
 
     private static bool IsEndPhrase(string text)
     {
@@ -1162,5 +1251,6 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         public int Listening;
         public int ListenSkipLogged;
         public int TwoWayAudio;
+        public int ListenGeneration;
     }
 }

@@ -130,6 +130,80 @@ namespace WaiCoach.Api.Migrations
                     b.ToTable("Feedbacks");
                 });
 
+            modelBuilder.Entity("WaiCoach.Api.Entities.KnowledgeBase", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)")
+                        .HasDefaultValue("");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("KnowledgeBases");
+                });
+
+            modelBuilder.Entity("WaiCoach.Api.Entities.KnowledgeDocument", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("ChunkCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasDefaultValue("");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ErrorMessage")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(260)
+                        .HasColumnType("nvarchar(260)");
+
+                    b.Property<Guid>("KnowledgeBaseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)")
+                        .HasDefaultValue("Pending");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("KnowledgeBaseId");
+
+                    b.ToTable("KnowledgeDocuments");
+                });
+
             modelBuilder.Entity("WaiCoach.Api.Entities.MeetingSchedule", b =>
                 {
                     b.Property<Guid>("Id")
@@ -389,6 +463,9 @@ namespace WaiCoach.Api.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<Guid?>("KnowledgeBaseId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(300)
@@ -437,6 +514,8 @@ namespace WaiCoach.Api.Migrations
                         .HasColumnType("nvarchar(max)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("KnowledgeBaseId");
 
                     b.HasIndex("PersonaId");
 
@@ -569,6 +648,17 @@ namespace WaiCoach.Api.Migrations
                     b.Navigation("Session");
                 });
 
+            modelBuilder.Entity("WaiCoach.Api.Entities.KnowledgeDocument", b =>
+                {
+                    b.HasOne("WaiCoach.Api.Entities.KnowledgeBase", "KnowledgeBase")
+                        .WithMany("Documents")
+                        .HasForeignKey("KnowledgeBaseId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("KnowledgeBase");
+                });
+
             modelBuilder.Entity("WaiCoach.Api.Entities.MeetingSchedule", b =>
                 {
                     b.HasOne("WaiCoach.Api.Entities.Scenario", "Scenario")
@@ -636,6 +726,11 @@ namespace WaiCoach.Api.Migrations
 
             modelBuilder.Entity("WaiCoach.Api.Entities.Scenario", b =>
                 {
+                    b.HasOne("WaiCoach.Api.Entities.KnowledgeBase", "KnowledgeBase")
+                        .WithMany("Scenarios")
+                        .HasForeignKey("KnowledgeBaseId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("WaiCoach.Api.Entities.Persona", "Persona")
                         .WithMany()
                         .HasForeignKey("PersonaId")
@@ -646,9 +741,18 @@ namespace WaiCoach.Api.Migrations
                         .HasForeignKey("RubricId")
                         .OnDelete(DeleteBehavior.SetNull);
 
+                    b.Navigation("KnowledgeBase");
+
                     b.Navigation("Persona");
 
                     b.Navigation("Rubric");
+                });
+
+            modelBuilder.Entity("WaiCoach.Api.Entities.KnowledgeBase", b =>
+                {
+                    b.Navigation("Documents");
+
+                    b.Navigation("Scenarios");
                 });
 
             modelBuilder.Entity("WaiCoach.Api.Entities.PracticeSession", b =>

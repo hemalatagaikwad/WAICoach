@@ -7,5 +7,6 @@ public interface IConversationAiService
     Task<string> GenerateCustomerReplyAsync(
         Scenario scenario,
         IReadOnlyList<ConversationMessage> history,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        bool spokenTurn = false);
 }

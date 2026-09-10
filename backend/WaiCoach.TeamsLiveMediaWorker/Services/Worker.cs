@@ -35,9 +35,26 @@ public sealed class Worker : BackgroundService
         _logger = logger;
     }
 
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _teamsCall.HangUpAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Hang-up during worker stop failed.");
+        }
+
+        await base.StopAsync(cancellationToken);
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        _logger.LogInformation("WAI Coach TeamsLiveMediaWorker started (Phase 11 Join live).");
+        _logger.LogInformation(
+            "WAI Coach TeamsLiveMediaWorker started. EnableLiveTeamsMedia={Enabled} liveMediaConfigured={Configured}",
+            _options.EnableLiveTeamsMedia,
+            _teamsCall.IsLiveMediaConfigured);
 
         await _api.PingAsync(stoppingToken);
 
@@ -57,7 +74,7 @@ public sealed class Worker : BackgroundService
         }
 
         _logger.LogInformation(
-            "Phase 11 waiting for Join live at {ListenUrl}/internal/join/{{meetingId}}. Add AI and Call learner are unchanged.",
+            "Waiting for Join live at {ListenUrl}/internal/join/{{meetingId}}. Add AI and Call learner are unchanged.",
             string.IsNullOrWhiteSpace(_options.ListenUrl) ? "http://localhost:5290" : _options.ListenUrl.TrimEnd('/'));
 
         await foreach (var meetingId in _joins.ReadAllAsync(stoppingToken))
@@ -72,27 +89,45 @@ public sealed class Worker : BackgroundService
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Phase 11 failed for meeting {MeetingId}.", meetingId);
+                _logger.LogError(ex, "Live join failed for meeting {MeetingId}.", meetingId);
             }
         }
     }
 
     private async Task RunMeetingAsync(Guid meetingId, CancellationToken stoppingToken)
     {
-        _conversation.BindToMeeting(meetingId);
-        await _conversation.AttachExistingMeetingSessionAsync(meetingId, stoppingToken);
-        await _teamsCall.TryJoinAndAttachAsync(meetingId, stoppingToken);
-
-        if (_teamsMedia.HasLiveSocket)
+        using var meetingCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        void OnCallDisconnected() => meetingCts.Cancel();
+        _teamsCall.CallDisconnected += OnCallDisconnected;
+        try
         {
-            await RunConversationAsync(complete: true, stoppingToken);
-            return;
-        }
+            _conversation.BindToMeeting(meetingId);
+            await _conversation.AttachExistingMeetingSessionAsync(meetingId, stoppingToken);
+            await _teamsCall.TryJoinAndAttachAsync(meetingId, stoppingToken);
 
-        await _conversation.VerifyPersistedAsync(stoppingToken);
-        _logger.LogInformation(
-            "Phase 11 session is ready for meeting {MeetingId}. Live RTP needs EnableLiveTeamsMedia on a Windows x64 VM. This meeting was not auto-completed.",
-            meetingId);
+            if (_teamsMedia.HasLiveSocket)
+            {
+                await RunConversationAsync(complete: true, meetingCts.Token);
+                return;
+            }
+
+            await _conversation.VerifyPersistedAsync(stoppingToken);
+            _logger.LogInformation(
+                "Session is ready for meeting {MeetingId}. Live RTP needs EnableLiveTeamsMedia=true on a Windows x64 VM. This meeting was not auto-completed.",
+                meetingId);
+        }
+        finally
+        {
+            _teamsCall.CallDisconnected -= OnCallDisconnected;
+            try
+            {
+                await _teamsCall.HangUpAsync();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Hang-up after meeting {MeetingId} failed.", meetingId);
+            }
+        }
     }
 
     private async Task RunConversationAsync(bool complete, CancellationToken stoppingToken)
@@ -120,11 +155,11 @@ public sealed class Worker : BackgroundService
         }
         catch (OperationCanceledException)
         {
-            _logger.LogWarning("Phase 10 feedback was cancelled before it finished.");
+            _logger.LogWarning("Feedback was cancelled before it finished.");
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Phase 10 complete + feedback failed.");
+            _logger.LogError(ex, "Complete + feedback failed.");
         }
     }
 
