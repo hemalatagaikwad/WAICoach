@@ -17,7 +17,7 @@ import {
 import { Link as RouterLink, useNavigate } from 'react-router-dom'
 import { getApiErrorMessage } from '../api/client'
 import { completeMeeting, getMyMeetings, joinMeetingLive } from '../api/waiCoachApi'
-import { meetingCanViewFeedback, meetingJoinPath, resolveMeetingJoinUrl, resolveNativeTeamsJoinUrl } from '../utils/appRoutes'
+import { meetingCanViewFeedback, meetingJoinPath, resolveMeetingJoinUrl, resolveNativeTeamsJoinUrl, toTeamsDesktopJoinUrl } from '../utils/appRoutes'
 import type { MeetingSchedule } from '../types'
 
 export default function LearnerMeetingsPage() {
@@ -51,7 +51,8 @@ export default function LearnerMeetingsPage() {
       await load()
       const teamsUrl = resolveNativeTeamsJoinUrl(updated) ?? resolveMeetingJoinUrl(updated)
       if (teamsUrl) {
-        window.open(teamsUrl, '_blank', 'noopener,noreferrer')
+        await new Promise((resolve) => window.setTimeout(resolve, 2500))
+        window.open(toTeamsDesktopJoinUrl(teamsUrl), '_blank', 'noopener,noreferrer')
       }
     } catch (err) {
       setError(getApiErrorMessage(err, 'Unable to start live join.'))

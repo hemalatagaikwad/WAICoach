@@ -20,6 +20,7 @@ import {
   meetingCanViewFeedback,
   resolveNativeTeamsJoinUrl,
   teamsBotJoinChatUrl,
+  toTeamsDesktopJoinUrl,
   textPracticePath,
   voicePracticePath,
 } from '../utils/appRoutes'
@@ -140,11 +141,12 @@ export default function JoinMeetingPage() {
       const updated = await joinMeetingLive(meeting.id)
       setMeeting(updated)
       setCallHint(
-        'Live session is ready. Open the Teams meeting. Two-way audio in that meeting needs the live media worker on a Windows x64 host — this is not Call learner and not Add AI.',
+        'Teams is opening the calendar meeting. Admit the coach if it is in the lobby. This is a meeting join, not a phone ring like Call learner.',
       )
       const teamsUrl = resolveNativeTeamsJoinUrl(updated)
       if (teamsUrl) {
-        window.open(teamsUrl, '_blank', 'noopener,noreferrer')
+        await new Promise((resolve) => window.setTimeout(resolve, 2500))
+        window.open(toTeamsDesktopJoinUrl(teamsUrl), '_blank', 'noopener,noreferrer')
       }
     } catch (err) {
       setError(getApiErrorMessage(err, 'Unable to start live join.'))
@@ -269,7 +271,7 @@ export default function JoinMeetingPage() {
           {callHint ? <Alert severity="info">{callHint}</Alert> : null}
           <ModeCard
             title="Join live in Teams meeting"
-            description="Same calendar meeting, two-way audio via the live media worker (Windows x64). Does not use Add AI or Call learner."
+            description="Join the same calendar Teams meeting. The coach listens and replies in that meeting."
             icon={<Groups />}
             disabled={liveJoining || calling || ringing || joining !== null}
             loading={liveJoining}

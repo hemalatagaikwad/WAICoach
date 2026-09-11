@@ -105,6 +105,11 @@ public sealed class Worker : BackgroundService
             await _conversation.AttachExistingMeetingSessionAsync(meetingId, stoppingToken);
             await _teamsCall.TryJoinAndAttachAsync(meetingId, stoppingToken);
 
+            _logger.LogInformation(
+                "Join live attempt finished for meeting {MeetingId}. Live audio socket attached={Attached}.",
+                meetingId,
+                _teamsMedia.HasLiveSocket);
+
             if (_teamsMedia.HasLiveSocket)
             {
                 await RunConversationAsync(complete: true, meetingCts.Token);

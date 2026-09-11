@@ -60,6 +60,15 @@ export function resolveNativeTeamsJoinUrl(meeting: {
   return isNativeTeamsMeetingUrl(meeting.joinUrl) ? meeting.joinUrl! : null
 }
 
+/** Forces the desktop Teams app to open a calendar join URL (like answering a join, not a 1:1 ring). */
+export function toTeamsDesktopJoinUrl(url: string): string {
+  const prefix = 'https://'
+  if (url.startsWith(prefix)) {
+    return `msteams://${url.slice(prefix.length)}`
+  }
+  return url
+}
+
 export function resolveMeetingJoinUrl(meeting: {
   id: string
   joinUrl?: string | null

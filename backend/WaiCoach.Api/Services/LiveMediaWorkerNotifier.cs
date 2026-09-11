@@ -27,7 +27,7 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
             _httpClient.BaseAddress = new Uri(baseUrl.TrimEnd('/') + "/");
         }
 
-        _httpClient.Timeout = TimeSpan.FromSeconds(5);
+        _httpClient.Timeout = TimeSpan.FromSeconds(30);
     }
 
     public async Task NotifyJoinAsync(Guid meetingId, CancellationToken cancellationToken = default)

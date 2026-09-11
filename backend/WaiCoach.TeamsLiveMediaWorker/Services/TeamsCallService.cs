@@ -76,7 +76,13 @@ public sealed class TeamsCallService
         if (!IsLiveMediaConfigured)
         {
             _logger.LogWarning(
-                "EnableLiveTeamsMedia is true but CertificateThumbprint, ServiceFqdn, NotificationUrl, or MicrosoftGraph ClientId/Secret/TenantId is missing.");
+                "EnableLiveTeamsMedia is true but live media is incomplete. Thumbprint={HasThumb} FQDN={HasFqdn} NotificationUrl={HasNotify} GraphClientId={HasClient} GraphSecret={HasSecret} GraphTenant={HasTenant}. Copy appsettings.Development.local.json onto the VM and restart the worker.",
+                !string.IsNullOrWhiteSpace(_media.CertificateThumbprint),
+                !string.IsNullOrWhiteSpace(_media.ServiceFqdn),
+                !string.IsNullOrWhiteSpace(_media.NotificationUrl),
+                !string.IsNullOrWhiteSpace(_graph.ClientId),
+                !string.IsNullOrWhiteSpace(_graph.ClientSecret),
+                !string.IsNullOrWhiteSpace(_graph.TenantId));
             return;
         }
 

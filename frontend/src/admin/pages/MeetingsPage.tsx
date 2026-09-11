@@ -24,7 +24,7 @@ import {
 } from '@mui/material'
 import { useNavigate } from 'react-router-dom'
 import { getApiErrorMessage } from '../../api/client'
-import { copyText, meetingCanViewFeedback, resolveMeetingJoinUrl } from '../../utils/appRoutes'
+import { copyText, meetingCanViewFeedback, resolveMeetingJoinUrl, resolveNativeTeamsJoinUrl, toTeamsDesktopJoinUrl } from '../../utils/appRoutes'
 import {
   createMeetingSchedule,
   getAdminParticipants,
@@ -157,12 +157,17 @@ export default function MeetingsPage() {
 
   async function handleJoinLive(id: string) {
     try {
-      await joinMeetingLive(id)
+      const updated = await joinMeetingLive(id)
+      await load()
+      const teamsUrl = resolveNativeTeamsJoinUrl(updated) ?? resolveMeetingJoinUrl(updated)
+      if (teamsUrl) {
+        await new Promise((resolve) => window.setTimeout(resolve, 2500))
+        window.open(toTeamsDesktopJoinUrl(teamsUrl), '_blank', 'noopener,noreferrer')
+      }
       showToast(
-        'Live session is ready. Open the Teams meeting. Two-way audio needs the TeamsLiveMediaWorker on a Windows x64 host. Add AI and Call learner are unchanged.',
+        'Teams is opening the calendar meeting. Admit the coach if it is in the lobby. This is a meeting join, not a phone ring like Call learner.',
         'success',
       )
-      await load()
     } catch (err) {
       showToast(getApiErrorMessage(err, 'Unable to start live join.'), 'error')
     }
