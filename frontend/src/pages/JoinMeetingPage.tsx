@@ -20,6 +20,7 @@ import {
   meetingCanViewFeedback,
   resolveNativeTeamsJoinUrl,
   teamsBotJoinChatUrl,
+  joinLiveStatusMessage,
   toTeamsDesktopJoinUrl,
   textPracticePath,
   voicePracticePath,
@@ -140,9 +141,7 @@ export default function JoinMeetingPage() {
       setCurrentUserId(meeting.userId)
       const updated = await joinMeetingLive(meeting.id)
       setMeeting(updated)
-      setCallHint(
-        'Opening Teams. If WAI Coach is waiting in the lobby, click Admit.',
-      )
+      setCallHint(joinLiveStatusMessage(updated))
       const teamsUrl = resolveNativeTeamsJoinUrl(updated)
       if (teamsUrl) {
         await new Promise((resolve) => window.setTimeout(resolve, 2500))

@@ -6,4 +6,27 @@ public sealed class LiveMediaWorkerOptions
 
     /// <summary>TeamsLiveMediaWorker origin, e.g. http://localhost:5290</summary>
     public string NotifyUrl { get; set; } = "http://localhost:5290";
+
+    /// <summary>Tried when NotifyUrl times out or returns a non-success status.</summary>
+    public string? FallbackNotifyUrl { get; set; }
+
+    public IReadOnlyList<string> NotifyCandidates()
+    {
+        var urls = new List<string>();
+        foreach (var raw in new[] { NotifyUrl, FallbackNotifyUrl })
+        {
+            var value = raw?.Trim().TrimEnd('/');
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                continue;
+            }
+
+            if (!urls.Exists(existing => string.Equals(existing, value, StringComparison.OrdinalIgnoreCase)))
+            {
+                urls.Add(value);
+            }
+        }
+
+        return urls;
+    }
 }

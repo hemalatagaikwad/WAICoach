@@ -24,7 +24,7 @@ import {
 } from '@mui/material'
 import { useNavigate } from 'react-router-dom'
 import { getApiErrorMessage } from '../../api/client'
-import { copyText, meetingCanViewFeedback, resolveMeetingJoinUrl, resolveNativeTeamsJoinUrl, toTeamsDesktopJoinUrl } from '../../utils/appRoutes'
+import { copyText, joinLiveStatusMessage, LIVE_WORKER_JOIN_MARKER, meetingCanViewFeedback, resolveMeetingJoinUrl, resolveNativeTeamsJoinUrl, toTeamsDesktopJoinUrl } from '../../utils/appRoutes'
 import {
   createMeetingSchedule,
   getAdminParticipants,
@@ -164,10 +164,8 @@ export default function MeetingsPage() {
         await new Promise((resolve) => window.setTimeout(resolve, 2500))
         window.open(toTeamsDesktopJoinUrl(teamsUrl), '_blank', 'noopener,noreferrer')
       }
-      showToast(
-        'Opening Teams. If WAI Coach is waiting in the lobby, click Admit.',
-        'success',
-      )
+      const status = joinLiveStatusMessage(updated)
+      showToast(status, updated.acsCallConnectionId === LIVE_WORKER_JOIN_MARKER ? 'success' : 'error')
     } catch (err) {
       showToast(getApiErrorMessage(err, 'Unable to start live join.'), 'error')
     }

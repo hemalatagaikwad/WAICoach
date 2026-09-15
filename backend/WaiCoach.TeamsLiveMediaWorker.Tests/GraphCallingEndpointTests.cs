@@ -80,6 +80,7 @@ public sealed class GraphCallingWebApplicationFactory : WebApplicationFactory<Pr
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["TeamsMedia:EnableLiveTeamsMedia"] = "false",
+                ["TeamsMedia:HttpsListenPort"] = "0",
                 ["TeamsMedia:ApiBaseUrl"] = "http://127.0.0.1:9",
                 ["TeamsMedia:RunLocalTestTurns"] = "false",
                 ["TeamsMedia:ListenUrl"] = "http://127.0.0.1:0",

@@ -62,9 +62,11 @@ public sealed class Worker : BackgroundService
             {
                 _teamsCall.EnsureInitialized();
                 _logger.LogInformation(
-                    "Graph communications client is ready. NotificationUrl={NotifyUrl} FQDN={Fqdn}",
+                    "Graph communications client is ready. NotificationUrl={NotifyUrl} FQDN={Fqdn} HttpsListenPort={HttpsPort} MediaPort={MediaPort}",
                     _options.NotificationUrl,
-                    _options.ServiceFqdn);
+                    _options.ServiceFqdn,
+                    _options.HttpsListenPort,
+                    _options.MediaPublicPort);
             }
             catch (Exception ex)
             {

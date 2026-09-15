@@ -1,3 +1,5 @@
+using System.Net;
+using System.Security.Cryptography.X509Certificates;
 using WaiCoach.TeamsLiveMediaWorker.Clients;
 using WaiCoach.TeamsLiveMediaWorker.Configuration;
 using WaiCoach.TeamsLiveMediaWorker.Services;
@@ -13,6 +15,11 @@ foreach (var extra in DiscoverApiLocalSettings(builder.Environment.ContentRootPa
 }
 
 LiveMediaConfiguration.ApplyEnvironmentAliases(builder.Configuration);
+
+builder.WebHost.ConfigureKestrel((context, options) =>
+{
+    TryListenForGraphCallbacks(context, options);
+});
 
 builder.Services.Configure<TeamsMediaOptions>(
     builder.Configuration.GetSection(TeamsMediaOptions.SectionName));
@@ -99,6 +106,42 @@ static void MapCallingCallback(WebApplication app)
         app.MapMethods(path, [HttpMethods.Get, HttpMethods.Post], HandleAsync);
         app.MapMethods(path + "/{**rest}", [HttpMethods.Get, HttpMethods.Post], HandleAsync);
     }
+}
+
+static void TryListenForGraphCallbacks(WebHostBuilderContext context, Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions options)
+{
+    var enabled = context.Configuration.GetValue($"{TeamsMediaOptions.SectionName}:EnableLiveTeamsMedia", false);
+    var httpsPort = context.Configuration.GetValue($"{TeamsMediaOptions.SectionName}:HttpsListenPort", 0);
+    var thumb = context.Configuration[$"{TeamsMediaOptions.SectionName}:CertificateThumbprint"];
+    if (!enabled || httpsPort <= 0 || string.IsNullOrWhiteSpace(thumb))
+    {
+        return;
+    }
+
+    var cert = LoadCertificateByThumbprint(thumb);
+    if (cert is null)
+    {
+        return;
+    }
+
+    options.Listen(IPAddress.Any, httpsPort, listen => listen.UseHttps(cert));
+}
+
+static X509Certificate2? LoadCertificateByThumbprint(string thumbprint)
+{
+    var thumb = thumbprint.Replace(" ", string.Empty, StringComparison.Ordinal);
+    foreach (var location in new[] { StoreLocation.LocalMachine, StoreLocation.CurrentUser })
+    {
+        using var store = new X509Store(StoreName.My, location);
+        store.Open(OpenFlags.ReadOnly);
+        var found = store.Certificates.Find(X509FindType.FindByThumbprint, thumb, validOnly: false);
+        if (found.Count > 0)
+        {
+            return found[0];
+        }
+    }
+
+    return null;
 }
 
 static void AddLocalSettings(ConfigurationManager configuration, IHostEnvironment environment)

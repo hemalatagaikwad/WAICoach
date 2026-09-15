@@ -418,7 +418,7 @@ public sealed class TeamsCallService
         {
             StreamDirections = StreamDirection.Sendrecv,
             SupportedAudioFormat = AudioFormat.Pcm16K,
-            ReceiveUnmixedMeetingAudio = false
+            ReceiveUnmixedMeetingAudio = true
         };
 
         receiveVideo = false;

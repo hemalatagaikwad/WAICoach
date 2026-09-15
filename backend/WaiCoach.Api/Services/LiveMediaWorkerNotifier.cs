@@ -11,6 +11,7 @@ public interface ILiveMediaWorkerNotifier
 public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
 {
     private readonly HttpClient _httpClient;
+    private readonly LiveMediaWorkerOptions _options;
     private readonly ILogger<LiveMediaWorkerNotifier> _logger;
 
     public LiveMediaWorkerNotifier(
@@ -19,55 +20,55 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
         ILogger<LiveMediaWorkerNotifier> logger)
     {
         _httpClient = httpClient;
+        _options = options.Value;
         _logger = logger;
-
-        var baseUrl = options.Value.NotifyUrl?.Trim();
-        if (!string.IsNullOrWhiteSpace(baseUrl))
-        {
-            _httpClient.BaseAddress = new Uri(baseUrl.TrimEnd('/') + "/");
-        }
-
-        _httpClient.Timeout = TimeSpan.FromSeconds(30);
+        _httpClient.Timeout = TimeSpan.FromSeconds(12);
     }
 
     public async Task<bool> NotifyJoinAsync(Guid meetingId, CancellationToken cancellationToken = default)
     {
-        if (_httpClient.BaseAddress is null)
+        var bases = _options.NotifyCandidates();
+        if (bases.Count == 0)
         {
+            _logger.LogWarning("LiveMediaWorker:NotifyUrl is empty. Join live cannot reach the VM worker.");
             return false;
         }
 
-        try
+        foreach (var origin in bases)
         {
-            using var response = await _httpClient.PostAsync(
-                $"internal/join/{meetingId:D}",
-                content: null,
-                cancellationToken);
-            var body = await response.Content.ReadAsStringAsync(cancellationToken);
-            if (response.IsSuccessStatusCode)
+            var uri = $"{origin}/internal/join/{meetingId:D}";
+            try
             {
-                _logger.LogInformation(
-                    "Notified TeamsLiveMediaWorker to join meeting {MeetingId} ({Status})",
-                    meetingId,
-                    (int)response.StatusCode);
-                return true;
-            }
+                using var response = await _httpClient.PostAsync(uri, content: null, cancellationToken);
+                var body = await response.Content.ReadAsStringAsync(cancellationToken);
+                if (response.IsSuccessStatusCode)
+                {
+                    _logger.LogInformation(
+                        "Notified TeamsLiveMediaWorker at {Origin} for meeting {MeetingId} ({Status})",
+                        origin,
+                        meetingId,
+                        (int)response.StatusCode);
+                    return true;
+                }
 
-            _logger.LogWarning(
-                "TeamsLiveMediaWorker returned HTTP {Status} for join {MeetingId}. Body={Body}. Start the worker on the Windows VM and proxy /internal/join to port 5290.",
-                (int)response.StatusCode,
-                meetingId,
-                Truncate(body));
-            return false;
+                _logger.LogWarning(
+                    "TeamsLiveMediaWorker at {Origin} returned HTTP {Status} for join {MeetingId}. Body={Body}",
+                    origin,
+                    (int)response.StatusCode,
+                    meetingId,
+                    Truncate(body));
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Could not reach TeamsLiveMediaWorker at {Origin} for meeting {MeetingId}.",
+                    origin,
+                    meetingId);
+            }
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
-        {
-            _logger.LogWarning(
-                ex,
-                "Could not reach TeamsLiveMediaWorker at {BaseAddress}. Session is still saved; live audio needs the worker.",
-                _httpClient.BaseAddress);
-            return false;
-        }
+
+        return false;
     }
 
     private static string Truncate(string? value)

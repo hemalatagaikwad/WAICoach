@@ -45,6 +45,11 @@ public class TeamsMediaOptions
 
     public int MediaPublicPort { get; set; } = 8445;
 
+    /// <summary>
+    /// HTTPS port Graph uses for /api/calling when IIS:443 is unreachable. 0 = do not bind HTTPS.
+    /// </summary>
+    public int HttpsListenPort { get; set; }
+
     /// <summary>Calendar meeting to join with live media. Empty = skip join.</summary>
     public Guid TestMeetingId { get; set; }
 
