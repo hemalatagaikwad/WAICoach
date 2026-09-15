@@ -512,6 +512,8 @@ public sealed class TeamsCallService
 
     private ILocalMediaSession CreateMediaSession(out bool receiveVideo, out bool sendVideo)
     {
+        receiveVideo = false;
+        sendVideo = false;
         var audio = new AudioSocketSettings
         {
             StreamDirections = StreamDirection.Sendrecv,
@@ -519,55 +521,12 @@ public sealed class TeamsCallService
             ReceiveUnmixedMeetingAudio = false
         };
 
-        receiveVideo = false;
-        sendVideo = false;
-        try
-        {
-            var receive = IncomingVideoSocketSettings.CreateReceiveOnly();
-            var send = OutgoingVideoSocketSettings.CreateH264Send();
-            var session = _client!.CreateMediaSession(audio, new[] { receive, send });
-            receiveVideo = true;
-            sendVideo = true;
-            _logger.LogInformation(
-                "Video sockets created. receive=Recvonly/NV12 send=Sendonly/{Format} mediaType=Video",
-                OutgoingVideoSocketSettings.PrimarySendFormat);
-            return session;
-        }
-        catch (Exception bothEx)
-        {
-            _logger.LogWarning(bothEx, "Could not create receive+send video sockets; trying receive-only.");
-            try
-            {
-                var receive = IncomingVideoSocketSettings.CreateReceiveOnly();
-                var session = _client!.CreateMediaSession(audio, new[] { receive });
-                receiveVideo = true;
-                _logger.LogInformation(
-                    "Video socket created. direction={Direction} color={Color} mediaType={MediaType}",
-                    receive.StreamDirections,
-                    receive.ReceiveColorFormat,
-                    receive.MediaType);
-                return session;
-            }
-            catch (Exception receiveEx)
-            {
-                _logger.LogWarning(receiveEx, "Incoming video socket could not be created; trying send-only.");
-                try
-                {
-                    var send = OutgoingVideoSocketSettings.CreateH264Send();
-                    var session = _client!.CreateMediaSession(audio, new[] { send });
-                    sendVideo = true;
-                    _logger.LogInformation(
-                        "Outgoing video socket created without incoming video. format={Format}",
-                        OutgoingVideoSocketSettings.PrimarySendFormat);
-                    return session;
-                }
-                catch (Exception sendEx)
-                {
-                    _logger.LogWarning(sendEx, "Video sockets could not be created; continuing with audio only.");
-                    return _client!.CreateMediaSession(audio, Array.Empty<VideoSocketSettings>());
-                }
-            }
-        }
+        // Two sockets (Recvonly + Sendonly) are treated as multiview; the media stack then
+        // requires every socket to have a receive direction and Join live fails with
+        // "Multiview video sockets should have a receive direction". Voice coaching only
+        // needs PCM audio, so join audio-only.
+        _logger.LogInformation("Creating audio-only media session (PCM 16 kHz Sendrecv) so Join live can attach meeting audio.");
+        return _client!.CreateMediaSession(audio, Array.Empty<VideoSocketSettings>());
     }
 
     private void LogCertificateDiagnostics()
