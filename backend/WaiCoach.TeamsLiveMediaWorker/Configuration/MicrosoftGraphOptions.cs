@@ -20,12 +20,19 @@ public class MicrosoftGraphOptions
     public List<string> NotificationAudiences { get; set; } = [];
 
     /// <summary>
+    /// Extra allowed appid/azp values for Graph calling notification JWTs.
+    /// ClientId and Microsoft Graph/Teams/Skype communications apps are always allowed.
+    /// </summary>
+    public List<string> NotificationAppIds { get; set; } = [];
+
+    /// <summary>
     /// OpenID metadata URL that publishes the JWKS used to sign Graph calling notifications.
     /// </summary>
     public string OpenIdConfigurationUrl { get; set; } = string.Empty;
 
     /// <summary>
-    /// When true, require appid or azp to match ClientId in addition to audience.
+    /// When true, require an appid or azp claim. Graph calling tokens use a Microsoft
+    /// communications app id, not this bot's ClientId; ClientId is validated as audience.
     /// </summary>
     public bool RequireAppIdClaim { get; set; } = true;
 

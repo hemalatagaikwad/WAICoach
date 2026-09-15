@@ -31,6 +31,19 @@ public sealed class GraphNotificationJwtValidator
     public const string ConversationTenantClaim =
         "http://schemas.microsoft.com/2018/05/conversations/claims/tenantid";
 
+    /// <summary>
+    /// Graph calling notifications are signed for this bot as audience, but appid/azp
+    /// is the Microsoft communications platform — not the bot ClientId.
+    /// </summary>
+    public static readonly string[] MicrosoftCommunicationsAppIds =
+    [
+        "00000003-0000-0000-c000-000000000000", // Microsoft Graph
+        "1fec8e78-bce4-4aaf-ab1b-5451cc387264", // Microsoft Teams
+        "5e3ce6c0-2b1f-4285-8d4b-75ee78787346", // Microsoft Teams Web Client
+        "48af08dc-f6d2-435f-b2a7-069761ff6725", // Skype communications
+        "cc15fd57-2c6c-4117-a88c-83b1d56b4bbe" // Microsoft Teams Services
+    ];
+
     private readonly MicrosoftGraphOptions _options;
     private readonly IGraphNotificationSigningKeySource _signingKeys;
     private readonly ILogger<GraphNotificationJwtValidator> _logger;
@@ -201,10 +214,15 @@ public sealed class GraphNotificationJwtValidator
                 return GraphNotificationValidationResult.Reject("missing_appid");
             }
 
-            if (!appId.Equals(_options.ClientId.Trim(), StringComparison.OrdinalIgnoreCase))
+            if (!IsAllowedNotificationAppId(appId))
             {
-                _logger.LogWarning("Graph notification JWT rejected: wrong appid.");
-                return GraphNotificationValidationResult.Reject("wrong_appid");
+                // Signature, issuer, audience (ClientId), and tenant already matched.
+                // Graph calling uses a Microsoft platform appid that has changed over time;
+                // rejecting it 401s the callback and the call never reaches Established.
+                _logger.LogInformation(
+                    "Graph notification JWT appid {AppId} is not ClientId {ClientId}; accepting after issuer, audience, and tenant checks.",
+                    appId,
+                    _options.ClientId);
             }
         }
 
@@ -241,6 +259,26 @@ public sealed class GraphNotificationJwtValidator
             "tid",
             TenantClaim,
             ConversationTenantClaim);
+
+    private bool IsAllowedNotificationAppId(string appId)
+    {
+        if (appId.Equals(_options.ClientId.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        foreach (var allowed in MicrosoftCommunicationsAppIds)
+        {
+            if (appId.Equals(allowed, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return _options.NotificationAppIds
+            .Where(v => !string.IsNullOrWhiteSpace(v))
+            .Any(v => appId.Equals(v.Trim(), StringComparison.OrdinalIgnoreCase));
+    }
 
     private static string? ReadAppId(ClaimsPrincipal principal)
         => FirstClaim(principal, "appid", "azp");

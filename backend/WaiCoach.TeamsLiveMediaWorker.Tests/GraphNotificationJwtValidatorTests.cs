@@ -74,6 +74,42 @@ public sealed class GraphNotificationJwtValidatorTests
     }
 
     [Fact]
+    public async Task MicrosoftGraphCommunicationsAppId_IsAccepted()
+    {
+        var validator = CreateValidator();
+        var token = TestGraphJwt.Create(appId: GraphNotificationJwtValidator.MicrosoftCommunicationsAppIds[0]);
+
+        var result = await validator.ValidateTokenAsync(token);
+
+        Assert.True(result.IsValid);
+        Assert.Equal(string.Empty, result.FailureReason);
+    }
+
+    [Fact]
+    public async Task UnknownAppId_IsAcceptedWhenAudienceAndTenantMatch()
+    {
+        var validator = CreateValidator();
+        var token = TestGraphJwt.Create(appId: Guid.NewGuid().ToString());
+
+        var result = await validator.ValidateTokenAsync(token);
+
+        Assert.True(result.IsValid);
+        Assert.Equal(string.Empty, result.FailureReason);
+    }
+
+    [Fact]
+    public async Task MissingAppId_IsRejectedWhenRequired()
+    {
+        var validator = CreateValidator();
+        var token = TestGraphJwt.Create(includeAppId: false);
+
+        var result = await validator.ValidateTokenAsync(token);
+
+        Assert.False(result.IsValid);
+        Assert.Equal("missing_appid", result.FailureReason);
+    }
+
+    [Fact]
     public async Task WrongTenant_IsRejected()
     {
         var validator = CreateValidator();
