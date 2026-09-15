@@ -40,8 +40,8 @@ public interface IMeetingVoiceCallService
     Task TryConnectDueMeetingsAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Lets the calendar meeting admit the application-hosted worker: lobby bypass and
-    /// hang up a previous service-hosted Add AI call so only one bot is in the roster.
+    /// Lets the calendar meeting admit the worker bot (lobby bypass).
+    /// Does not hang up an existing Add AI join, so the coach stays in People.
     /// </summary>
     Task PrepareLiveWorkerJoinAsync(Guid meetingId, CancellationToken cancellationToken = default);
 }

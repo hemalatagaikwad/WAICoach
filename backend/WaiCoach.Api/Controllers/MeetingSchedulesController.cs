@@ -415,16 +415,30 @@ public class MeetingSchedulesController : ControllerBase
         meeting.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync(cancellationToken);
         var notified = await _liveWorker.NotifyJoinAsync(meeting.Id, cancellationToken);
-        if (notified)
+        var hasGraphCall = !string.IsNullOrWhiteSpace(meeting.AcsCallConnectionId)
+            && !string.Equals(
+                meeting.AcsCallConnectionId,
+                MeetingVoiceCallService.LiveWorkerJoinMarker,
+                StringComparison.OrdinalIgnoreCase);
+        if (!hasGraphCall)
         {
-            meeting.AcsCallConnectionId = MeetingVoiceCallService.LiveWorkerJoinMarker;
-            meeting.UpdatedAt = DateTime.UtcNow;
-            await _db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                meeting = await _voiceCallService.ConnectAsync(id, force: true, cancellationToken);
+                _logger.LogInformation(
+                    "Added WAI Coach to meeting {MeetingId} via Graph after Join live. WorkerNotified={Notified}.",
+                    id,
+                    notified);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not Add AI to meeting {MeetingId} after Join live.", id);
+            }
         }
-        else
+        else if (!notified)
         {
             _logger.LogWarning(
-                "Live worker did not accept join for meeting {MeetingId}. Calendar auto-join can still add the mute coach.",
+                "Live worker did not accept join for meeting {MeetingId}. The existing Graph coach stays in the roster.",
                 id);
         }
         var updated = await LoadMeetingAsync(meeting.Id, cancellationToken);

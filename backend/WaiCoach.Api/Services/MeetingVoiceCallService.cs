@@ -176,15 +176,10 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             }
         }
 
-        if (!string.Equals(meeting.AcsCallConnectionId, LiveWorkerJoinMarker, StringComparison.OrdinalIgnoreCase))
-        {
-            await DropPreviousCallAsync(db, meeting, cancellationToken);
-        }
-
         meeting.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
         _logger.LogInformation(
-            "Prepared meeting {MeetingId} for live worker join (lobby bypass, previous Add AI call dropped).",
+            "Prepared meeting {MeetingId} for live worker join (lobby bypass). Add AI call was left in the meeting.",
             meetingId);
     }
 
