@@ -73,7 +73,9 @@ app.MapGet("/internal/media-status", (TeamsCallService calls, TeamsMediaService 
     return Results.Ok(new
     {
         configured = calls.IsLiveMediaConfigured,
+        mediaClientReady = calls.IsMediaClientReady,
         meetingId = calls.ActiveMeetingId,
+        lastMeetingId = calls.LastJoinMeetingId,
         attached = media.HasLiveSocket,
         established = calls.IsCallEstablished,
         config

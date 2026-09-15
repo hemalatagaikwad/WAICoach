@@ -24,6 +24,8 @@ public sealed class TeamsCallService
     private ICommunicationsClient? _client;
     private ICall? _call;
     private Guid _activeMeetingId;
+    private Guid _lastJoinMeetingId;
+    private bool _mediaClientReady;
     private TaskCompletionSource _established = NewEstablishedSource();
 
     public TeamsCallService(
@@ -62,6 +64,28 @@ public sealed class TeamsCallService
             lock (_gate)
             {
                 return _activeMeetingId == Guid.Empty ? null : _activeMeetingId;
+            }
+        }
+    }
+
+    public Guid? LastJoinMeetingId
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _lastJoinMeetingId == Guid.Empty ? null : _lastJoinMeetingId;
+            }
+        }
+    }
+
+    public bool IsMediaClientReady
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _mediaClientReady;
             }
         }
     }
@@ -174,6 +198,7 @@ public sealed class TeamsCallService
             lock (_gate)
             {
                 _activeMeetingId = id;
+                _lastJoinMeetingId = id;
             }
             var chatInfo = new ChatInfo
             {
@@ -324,6 +349,7 @@ public sealed class TeamsCallService
             builder.SetMediaPlatformSettings(mediaPlatform);
             builder.SetServiceBaseUrl(new Uri("https://graph.microsoft.com/v1.0"));
             _client = builder.Build();
+            _mediaClientReady = true;
             _client.Calls().OnUpdated += (sender, args) =>
             {
                 foreach (var call in args.AddedResources)
