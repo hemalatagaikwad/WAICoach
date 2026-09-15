@@ -401,8 +401,32 @@ public class MeetingSchedulesController : ControllerBase
             return StatusCode(502, new { message = "Unable to start conversation with AI customer.", detail = ex.Message });
         }
 
+        try
+        {
+            await _voiceCallService.PrepareLiveWorkerJoinAsync(id, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Lobby bypass / previous-call cleanup failed for live join {MeetingId}.", id);
+        }
+
+        await _db.Entry(meeting).ReloadAsync(cancellationToken);
+        meeting.Status = "InProgress";
+        meeting.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync(cancellationToken);
-        await _liveWorker.NotifyJoinAsync(meeting.Id, cancellationToken);
+        var notified = await _liveWorker.NotifyJoinAsync(meeting.Id, cancellationToken);
+        if (notified)
+        {
+            meeting.AcsCallConnectionId = MeetingVoiceCallService.LiveWorkerJoinMarker;
+            meeting.UpdatedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        else
+        {
+            _logger.LogWarning(
+                "Live worker did not accept join for meeting {MeetingId}. Calendar auto-join can still add the mute coach.",
+                id);
+        }
         var updated = await LoadMeetingAsync(meeting.Id, cancellationToken);
         return Ok(MeetingScheduleMapper.ToDto(updated!, _appOptions));
     }

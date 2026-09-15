@@ -165,7 +165,7 @@ export default function MeetingsPage() {
         window.open(toTeamsDesktopJoinUrl(teamsUrl), '_blank', 'noopener,noreferrer')
       }
       showToast(
-        'Teams is opening the calendar meeting. Admit the coach if it is in the lobby. This is a meeting join, not a phone ring like Call learner.',
+        'Opening Teams. If WAI Coach is waiting in the lobby, click Admit.',
         'success',
       )
     } catch (err) {

@@ -56,6 +56,24 @@ public sealed class Worker : BackgroundService
             _options.EnableLiveTeamsMedia,
             _teamsCall.IsLiveMediaConfigured);
 
+        if (_teamsCall.IsLiveMediaConfigured)
+        {
+            try
+            {
+                _teamsCall.EnsureInitialized();
+                _logger.LogInformation(
+                    "Graph communications client is ready. NotificationUrl={NotifyUrl} FQDN={Fqdn}",
+                    _options.NotificationUrl,
+                    _options.ServiceFqdn);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(
+                    ex,
+                    "Live media platform failed to start. Join live cannot put the coach in Teams until this is fixed.");
+            }
+        }
+
         await _api.PingAsync(stoppingToken);
 
         if (_options.RunLocalTestTurns)

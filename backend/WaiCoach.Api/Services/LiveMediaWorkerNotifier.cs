@@ -5,7 +5,7 @@ namespace WaiCoach.Api.Services;
 
 public interface ILiveMediaWorkerNotifier
 {
-    Task NotifyJoinAsync(Guid meetingId, CancellationToken cancellationToken = default);
+    Task<bool> NotifyJoinAsync(Guid meetingId, CancellationToken cancellationToken = default);
 }
 
 public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
@@ -30,11 +30,11 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
         _httpClient.Timeout = TimeSpan.FromSeconds(30);
     }
 
-    public async Task NotifyJoinAsync(Guid meetingId, CancellationToken cancellationToken = default)
+    public async Task<bool> NotifyJoinAsync(Guid meetingId, CancellationToken cancellationToken = default)
     {
         if (_httpClient.BaseAddress is null)
         {
-            return;
+            return false;
         }
 
         try
@@ -43,19 +43,22 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
                 $"internal/join/{meetingId:D}",
                 content: null,
                 cancellationToken);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
             if (response.IsSuccessStatusCode)
             {
                 _logger.LogInformation(
                     "Notified TeamsLiveMediaWorker to join meeting {MeetingId} ({Status})",
                     meetingId,
                     (int)response.StatusCode);
-                return;
+                return true;
             }
 
             _logger.LogWarning(
-                "TeamsLiveMediaWorker returned HTTP {Status} for join {MeetingId}. Start the worker on a Windows x64 host for live RTP.",
+                "TeamsLiveMediaWorker returned HTTP {Status} for join {MeetingId}. Body={Body}. Start the worker on the Windows VM and proxy /internal/join to port 5290.",
                 (int)response.StatusCode,
-                meetingId);
+                meetingId,
+                Truncate(body));
+            return false;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
@@ -63,6 +66,18 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
                 ex,
                 "Could not reach TeamsLiveMediaWorker at {BaseAddress}. Session is still saved; live audio needs the worker.",
                 _httpClient.BaseAddress);
+            return false;
         }
+    }
+
+    private static string Truncate(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return "(empty)";
+        }
+
+        var trimmed = value.Trim();
+        return trimmed.Length <= 300 ? trimmed : trimmed[..297] + "...";
     }
 }

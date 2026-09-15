@@ -47,7 +47,7 @@ public static class TeamsJoinUrlParser
             OrganizerId = organizerId,
             TenantId = tenantId
         };
-        return !string.IsNullOrWhiteSpace(threadId);
+        return !string.IsNullOrWhiteSpace(threadId) && !string.IsNullOrWhiteSpace(organizerId);
     }
 
     private static void TryReadContext(string query, out string? tenantId, out string? organizerId)
@@ -68,7 +68,7 @@ public static class TeamsJoinUrlParser
                 continue;
             }
 
-            var json = Uri.UnescapeDataString(part[(eq + 1)..]);
+            var json = UnescapeUntilJson(part[(eq + 1)..]);
             try
             {
                 using var doc = JsonDocument.Parse(json);
@@ -93,5 +93,21 @@ public static class TeamsJoinUrlParser
 
             return;
         }
+    }
+
+    internal static string UnescapeUntilJson(string value)
+    {
+        var current = value;
+        for (var i = 0; i < 4; i++)
+        {
+            if (current.TrimStart().StartsWith('{'))
+            {
+                return current;
+            }
+
+            current = Uri.UnescapeDataString(current);
+        }
+
+        return current;
     }
 }

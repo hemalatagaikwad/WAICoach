@@ -23,6 +23,7 @@ public sealed class TeamsCallService
     private readonly object _gate = new();
     private ICommunicationsClient? _client;
     private ICall? _call;
+    private TaskCompletionSource _established = NewEstablishedSource();
 
     public TeamsCallService(
         IOptions<TeamsMediaOptions> media,
@@ -52,6 +53,8 @@ public sealed class TeamsCallService
     }
 
     public event Action? CallDisconnected;
+
+    public void EnsureInitialized() => InitializeClient();
 
     public bool IsLiveMediaConfigured =>
         _media.EnableLiveTeamsMedia
@@ -104,22 +107,35 @@ public sealed class TeamsCallService
                 return;
             }
 
-            var tenantId = join.TenantId ?? _graph.TenantId;
+            if (string.IsNullOrWhiteSpace(join.OrganizerId))
+            {
+                _logger.LogWarning(
+                    "Meeting {MeetingId} join URL is missing the organizer id (Oid). The bot cannot join.",
+                    id);
+                return;
+            }
+
+            var tenantId = FirstNonEmpty(join.TenantId, _graph.TenantId);
+            if (string.IsNullOrWhiteSpace(tenantId))
+            {
+                _logger.LogWarning("Meeting {MeetingId} join is missing a tenant id.", id);
+                return;
+            }
+
+            ResetEstablished();
             var chatInfo = new ChatInfo
             {
                 ThreadId = join.ThreadId,
                 MessageId = join.MessageId
             };
-            var meetingInfo = new OrganizerMeetingInfo
-            {
-                Organizer = new IdentitySet
-                {
-                    User = new Identity
-                    {
-                        Id = join.OrganizerId
-                    }
-                }
-            };
+            var meetingInfo = CreateOrganizerMeetingInfo(join.OrganizerId, tenantId);
+            _logger.LogInformation(
+                "Joining Teams meeting {MeetingId} thread={ThreadId} organizer={OrganizerId} tenant={TenantId} notify={NotifyUrl}.",
+                id,
+                join.ThreadId,
+                join.OrganizerId,
+                tenantId,
+                _media.NotificationUrl);
 
             var mediaSession = CreateMediaSession(out var receiveVideo, out var sendVideo);
             var joinParams = new JoinMeetingParameters(chatInfo, meetingInfo, mediaSession)
@@ -148,7 +164,12 @@ public sealed class TeamsCallService
             }
 
             _mediaService.Attach(local.AudioSocket, receiveSocket, sendSocket);
-            _logger.LogInformation("Teams call connected as Graph call {CallId} for meeting {MeetingId}.", _call.Id, id);
+            await WaitUntilEstablishedAsync(TimeSpan.FromSeconds(45), cancellationToken).ConfigureAwait(false);
+            _logger.LogInformation(
+                "Teams call connected as Graph call {CallId} for meeting {MeetingId}. state={State}",
+                _call.Id,
+                id,
+                _call.Resource?.State);
         }
         catch (Exception ex)
         {
@@ -260,6 +281,7 @@ public sealed class TeamsCallService
             if (state == CallState.Established)
             {
                 _logger.LogInformation("Teams call connected (established) {CallId}.", call.Id);
+                _established.TrySetResult();
                 SyncIncomingVideoSubscriptions(call);
             }
             else if (state is CallState.Terminated or CallState.Terminating)
@@ -268,6 +290,11 @@ public sealed class TeamsCallService
                 HandleCallTerminated(call.Id);
             }
         };
+
+        if (call.Resource?.State == CallState.Established)
+        {
+            _established.TrySetResult();
+        }
 
         try
         {
@@ -477,4 +504,57 @@ public sealed class TeamsCallService
             _logger.LogWarning(ex, "Could not inspect the Teams media certificate store.");
         }
     }
+
+    internal static OrganizerMeetingInfo CreateOrganizerMeetingInfo(string organizerId, string tenantId)
+    {
+        var user = new Identity
+        {
+            Id = organizerId,
+            AdditionalData = new Dictionary<string, object>
+            {
+                ["tenantId"] = tenantId
+            }
+        };
+        return new OrganizerMeetingInfo
+        {
+            Organizer = new IdentitySet { User = user },
+            AdditionalData = new Dictionary<string, object>
+            {
+                ["allowConversationWithoutHost"] = true
+            }
+        };
+    }
+
+    private void ResetEstablished()
+        => _established = NewEstablishedSource();
+
+    private static TaskCompletionSource NewEstablishedSource()
+        => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private async Task WaitUntilEstablishedAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        if (_call?.Resource?.State == CallState.Established)
+        {
+            _established.TrySetResult();
+            return;
+        }
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cts.CancelAfter(timeout);
+        try
+        {
+            await _established.Task.WaitAsync(cts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                "Teams call {CallId} did not reach Established within {TimeoutSeconds}s. Graph may not be reaching {NotifyUrl}.",
+                _call?.Id,
+                (int)timeout.TotalSeconds,
+                _media.NotificationUrl);
+        }
+    }
+
+    private static string? FirstNonEmpty(params string?[] values)
+        => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim();
 }

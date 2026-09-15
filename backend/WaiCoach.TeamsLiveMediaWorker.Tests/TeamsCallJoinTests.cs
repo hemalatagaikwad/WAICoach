@@ -1,0 +1,21 @@
+using Microsoft.Graph.Models;
+using WaiCoach.TeamsLiveMediaWorker.Services;
+
+namespace WaiCoach.TeamsLiveMediaWorker.Tests;
+
+public sealed class TeamsCallJoinTests
+{
+    [Fact]
+    public void CreateOrganizerMeetingInfo_SetsTenantAndAllowsJoinWithoutHost()
+    {
+        var info = TeamsCallService.CreateOrganizerMeetingInfo("organizer-1", "tenant-1");
+
+        Assert.NotNull(info.AdditionalData);
+        Assert.True(info.AdditionalData!.TryGetValue("allowConversationWithoutHost", out var allow));
+        Assert.Equal(true, allow);
+        Assert.Equal("organizer-1", info.Organizer?.User?.Id);
+        Assert.NotNull(info.Organizer?.User?.AdditionalData);
+        Assert.True(info.Organizer!.User!.AdditionalData!.TryGetValue("tenantId", out var tenant));
+        Assert.Equal("tenant-1", tenant?.ToString());
+    }
+}

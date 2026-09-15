@@ -141,7 +141,7 @@ export default function JoinMeetingPage() {
       const updated = await joinMeetingLive(meeting.id)
       setMeeting(updated)
       setCallHint(
-        'Teams is opening the calendar meeting. Admit the coach if it is in the lobby. This is a meeting join, not a phone ring like Call learner.',
+        'Opening Teams. If WAI Coach is waiting in the lobby, click Admit.',
       )
       const teamsUrl = resolveNativeTeamsJoinUrl(updated)
       if (teamsUrl) {

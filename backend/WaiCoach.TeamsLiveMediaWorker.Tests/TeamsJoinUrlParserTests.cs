@@ -18,6 +18,25 @@ public sealed class TeamsJoinUrlParserTests
     }
 
     [Fact]
+    public void TryParse_ReadsDoubleEncodedContext()
+    {
+        var inner = Uri.EscapeDataString("""{"Tid":"tenant-2","Oid":"organizer-2"}""");
+        var url =
+            $"https://teams.microsoft.com/l/meetup-join/19%3ameeting_xyz%40thread.v2/0?context={Uri.EscapeDataString(inner)}";
+
+        Assert.True(TeamsJoinUrlParser.TryParse(url, out var info));
+        Assert.Equal("tenant-2", info.TenantId);
+        Assert.Equal("organizer-2", info.OrganizerId);
+    }
+
+    [Fact]
+    public void TryParse_RejectsJoinUrlWithoutOrganizer()
+    {
+        var url = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0";
+        Assert.False(TeamsJoinUrlParser.TryParse(url, out _));
+    }
+
+    [Fact]
     public void TryParse_RejectsNonTeamsUrls()
     {
         Assert.False(TeamsJoinUrlParser.TryParse("https://example.com/meet", out _));

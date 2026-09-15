@@ -51,7 +51,7 @@ builder.Services.AddHttpClient<ITeamsFeedbackNotifier, TeamsFeedbackNotifier>(cl
 });
 builder.Services.AddHttpClient<ILiveMediaWorkerNotifier, LiveMediaWorkerNotifier>(client =>
 {
-    client.Timeout = TimeSpan.FromSeconds(5);
+    client.Timeout = TimeSpan.FromSeconds(30);
 });
 
 builder.Services.AddHttpClient<IConversationAiService, ConversationAiService>(client =>

@@ -5,10 +5,7 @@ using WaiCoach.TeamsLiveMediaWorker.Services;
 var builder = WebApplication.CreateBuilder(args);
 var env = builder.Environment.EnvironmentName;
 
-builder.Configuration.AddJsonFile(
-    $"appsettings.{env}.local.json",
-    optional: true,
-    reloadOnChange: true);
+AddLocalSettings(builder.Configuration, builder.Environment);
 
 foreach (var extra in DiscoverApiLocalSettings(builder.Environment.ContentRootPath, env))
 {
@@ -101,6 +98,28 @@ static void MapCallingCallback(WebApplication app)
     {
         app.MapMethods(path, [HttpMethods.Get, HttpMethods.Post], HandleAsync);
         app.MapMethods(path + "/{**rest}", [HttpMethods.Get, HttpMethods.Post], HandleAsync);
+    }
+}
+
+static void AddLocalSettings(ConfigurationManager configuration, IHostEnvironment environment)
+{
+    var names = new[]
+    {
+        "appsettings.local.json",
+        $"appsettings.{environment.EnvironmentName}.local.json",
+        "appsettings.Development.local.json"
+    };
+    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    foreach (var dir in new[] { environment.ContentRootPath, AppContext.BaseDirectory })
+    {
+        foreach (var name in names)
+        {
+            var path = Path.GetFullPath(Path.Combine(dir, name));
+            if (seen.Add(path))
+            {
+                configuration.AddJsonFile(path, optional: true, reloadOnChange: true);
+            }
+        }
     }
 }
 

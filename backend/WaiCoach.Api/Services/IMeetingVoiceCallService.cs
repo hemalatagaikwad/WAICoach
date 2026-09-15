@@ -38,4 +38,10 @@ public interface IMeetingVoiceCallService
     Task HandleMediaAudioAsync(Guid meetingId, byte[] pcm, CancellationToken cancellationToken = default);
 
     Task TryConnectDueMeetingsAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Lets the calendar meeting admit the application-hosted worker: lobby bypass and
+    /// hang up a previous service-hosted Add AI call so only one bot is in the roster.
+    /// </summary>
+    Task PrepareLiveWorkerJoinAsync(Guid meetingId, CancellationToken cancellationToken = default);
 }

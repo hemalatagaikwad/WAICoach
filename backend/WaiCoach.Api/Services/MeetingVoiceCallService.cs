@@ -13,6 +13,8 @@ namespace WaiCoach.Api.Services;
 
 public class MeetingVoiceCallService : IMeetingVoiceCallService
 {
+    public const string LiveWorkerJoinMarker = "live-worker";
+
     private static readonly string[] EndPhrases =
     [
         "end meeting", "end the meeting", "that's all", "thats all",
@@ -135,6 +137,55 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             callId);
 
         return meeting;
+    }
+
+    public async Task PrepareLiveWorkerJoinAsync(
+        Guid meetingId,
+        CancellationToken cancellationToken = default)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<WaiCoachDbContext>();
+        var graph = scope.ServiceProvider.GetRequiredService<IGraphCalendarService>();
+
+        var meeting = await db.MeetingSchedules
+            .Include(m => m.User)
+            .SingleOrDefaultAsync(m => m.Id == meetingId, cancellationToken)
+            ?? throw new KeyNotFoundException();
+
+        if (string.Equals(meeting.Status, "Completed", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var organizerEmail = FirstEmail(meeting.User?.Email, meeting.AttendeeEmail);
+        if (!string.IsNullOrWhiteSpace(organizerEmail)
+            && TeamsMeetingUrls.IsNativeTeamsJoinUrl(meeting.JoinUrl))
+        {
+            var joinInfo = await graph.GetOnlineMeetingJoinInfoAsync(
+                organizerEmail,
+                meeting.OnlineMeetingId,
+                meeting.JoinUrl,
+                cancellationToken);
+            if (!string.IsNullOrWhiteSpace(joinInfo.OnlineMeetingId))
+            {
+                meeting.OnlineMeetingId = joinInfo.OnlineMeetingId;
+                await graph.TryAllowEveryoneToBypassLobbyAsync(
+                    organizerEmail,
+                    joinInfo.OnlineMeetingId,
+                    cancellationToken);
+            }
+        }
+
+        if (!string.Equals(meeting.AcsCallConnectionId, LiveWorkerJoinMarker, StringComparison.OrdinalIgnoreCase))
+        {
+            await DropPreviousCallAsync(db, meeting, cancellationToken);
+        }
+
+        meeting.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+        _logger.LogInformation(
+            "Prepared meeting {MeetingId} for live worker join (lobby bypass, previous Add AI call dropped).",
+            meetingId);
     }
 
     public async Task<MeetingSchedule> CallLearnerAsync(
@@ -982,7 +1033,8 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
 
     private async Task HangUpMeetingCallAsync(string? callId, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(callId))
+        if (string.IsNullOrWhiteSpace(callId)
+            || string.Equals(callId, LiveWorkerJoinMarker, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
