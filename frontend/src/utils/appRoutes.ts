@@ -65,10 +65,10 @@ export const LIVE_WORKER_JOIN_MARKER = 'live-worker'
 
 export function joinLiveStatusMessage(meeting?: { acsCallConnectionId?: string | null }): string {
   if (meeting?.acsCallConnectionId === LIVE_WORKER_JOIN_MARKER) {
-    return 'WAI Coach is in the meeting with live audio. Wait for the opening line, then unmute and speak.'
+    return 'WAI Coach is in the meeting with live audio. After the opening line, unmute and speak — it will reply.'
   }
 
-  return 'WAI Coach joined and can speak, but this meeting path cannot hear you. Use Call learner to talk back.'
+  return 'WAI Coach is joining the Teams meeting. Unmute yourself and speak there.'
 }
 
 /** Forces the desktop Teams app to open a calendar join URL (like answering a join, not a 1:1 ring). */

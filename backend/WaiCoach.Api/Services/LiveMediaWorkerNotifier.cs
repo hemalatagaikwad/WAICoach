@@ -30,7 +30,7 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
         _httpClient = httpClient;
         _options = options.Value;
         _logger = logger;
-        _httpClient.Timeout = TimeSpan.FromSeconds(12);
+        _httpClient.Timeout = TimeSpan.FromSeconds(20);
     }
 
     public async Task<bool> NotifyJoinAsync(Guid meetingId, CancellationToken cancellationToken = default)
@@ -117,7 +117,9 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
                         return false;
                     }
 
-                    if (parsed.Attached && (parsed.MeetingId is null || parsed.MeetingId == meetingId))
+                    if (parsed.Attached
+                        && parsed.Established
+                        && (parsed.MeetingId is null || parsed.MeetingId == meetingId))
                     {
                         _logger.LogInformation(
                             "TeamsLiveMediaWorker attached live audio for meeting {MeetingId}.",
@@ -185,6 +187,8 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
             && configuredEl.ValueKind is System.Text.Json.JsonValueKind.True;
         var attached = root.TryGetProperty("attached", out var attachedEl)
             && attachedEl.ValueKind is System.Text.Json.JsonValueKind.True;
+        var established = root.TryGetProperty("established", out var establishedEl)
+            && establishedEl.ValueKind is System.Text.Json.JsonValueKind.True;
         Guid? meetingId = null;
         if (root.TryGetProperty("meetingId", out var meetingEl)
             && meetingEl.ValueKind == System.Text.Json.JsonValueKind.String
@@ -193,10 +197,10 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
             meetingId = parsed;
         }
 
-        return new LiveMediaStatus(configured, attached, meetingId);
+        return new LiveMediaStatus(configured, attached, established, meetingId);
     }
 
-    private sealed record LiveMediaStatus(bool Configured, bool Attached, Guid? MeetingId);
+    private sealed record LiveMediaStatus(bool Configured, bool Attached, bool Established, Guid? MeetingId);
 
     private static string Truncate(string? value)
     {

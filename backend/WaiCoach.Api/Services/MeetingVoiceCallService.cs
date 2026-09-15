@@ -212,7 +212,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         meeting.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
         _logger.LogInformation(
-            "Prepared meeting {MeetingId} for live worker join (lobby bypass; mute Add AI dropped so live audio can join).",
+            "Prepared meeting {MeetingId} for VM live audio (lobby bypass; mute Add AI dropped).",
             meetingId);
     }
 

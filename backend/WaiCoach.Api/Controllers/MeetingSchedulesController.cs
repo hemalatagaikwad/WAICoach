@@ -368,8 +368,8 @@ public class MeetingSchedulesController : ControllerBase
     }
 
     /// <summary>
-    /// Starts the coaching session, puts WAI Coach in the Teams meeting roster (Add AI),
-    /// and notifies the VM worker to attach live media when it can.
+    /// Starts the coaching session and has the VM worker join with live meeting audio
+    /// so the coach can hear and reply. Falls back to speak-only Add AI if live audio does not attach.
     /// </summary>
     [HttpPost("{id:guid}/join-live")]
     public async Task<ActionResult<MeetingScheduleDto>> JoinLive(
@@ -401,61 +401,49 @@ public class MeetingSchedulesController : ControllerBase
             return StatusCode(502, new { message = "Unable to start conversation with AI customer.", detail = ex.Message });
         }
 
-        var liveConfigured = await _liveWorker.IsLiveMediaConfiguredAsync(cancellationToken) == true;
-        if (liveConfigured)
+        try
         {
-            try
-            {
-                await _voiceCallService.PrepareLiveWorkerJoinAsync(id, cancellationToken);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Lobby bypass failed for live join {MeetingId}.", id);
-            }
+            await _voiceCallService.PrepareLiveWorkerJoinAsync(id, cancellationToken);
         }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Lobby bypass failed for live join {MeetingId}.", id);
+        }
+
+        await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
 
         await _db.Entry(meeting).ReloadAsync(cancellationToken);
         meeting.Status = "InProgress";
         meeting.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync(cancellationToken);
 
-        var notified = false;
+        var notified = await _liveWorker.NotifyJoinAsync(meeting.Id, cancellationToken);
         var liveAttached = false;
-        if (liveConfigured)
+        if (notified)
         {
-            notified = await _liveWorker.NotifyJoinAsync(meeting.Id, cancellationToken);
-            if (notified)
-            {
-                liveAttached = await _liveWorker.WaitUntilMediaAttachedAsync(
-                    meeting.Id,
-                    TimeSpan.FromSeconds(50),
-                    cancellationToken);
-            }
+            liveAttached = await _liveWorker.WaitUntilMediaAttachedAsync(
+                meeting.Id,
+                TimeSpan.FromSeconds(50),
+                cancellationToken);
         }
 
         if (!liveAttached)
         {
+            _logger.LogWarning(
+                "VM live audio did not attach for meeting {MeetingId}. Falling back to speak-only Add AI.",
+                id);
             try
             {
-                var connected = await _voiceCallService.ConnectAsync(id, force: liveConfigured, cancellationToken);
-                var coachVisible = !string.IsNullOrWhiteSpace(connected.AcsCallConnectionId)
-                    && !MeetingVoiceCallService.IsLiveWorkerJoinMarker(connected.AcsCallConnectionId);
-                if (!coachVisible && !notified)
-                {
-                    return StatusCode(StatusCodes.Status503ServiceUnavailable, new
-                    {
-                        message = "WAI Coach could not join the Teams meeting. Check Graph calling and the VM worker on port 5290."
-                    });
-                }
+                await _voiceCallService.ConnectAsync(id, force: true, cancellationToken);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Add AI fallback failed after live media did not attach for {MeetingId}.", id);
+                _logger.LogWarning(ex, "Add AI fallback failed for live join {MeetingId}.", id);
                 if (!notified)
                 {
                     return StatusCode(StatusCodes.Status503ServiceUnavailable, new
                     {
-                        message = "WAI Coach could not join the Teams meeting. Check Graph calling and the VM worker on port 5290."
+                        message = "Join live needs the VM worker on port 5290 with liveMediaConfigured=True."
                     });
                 }
             }

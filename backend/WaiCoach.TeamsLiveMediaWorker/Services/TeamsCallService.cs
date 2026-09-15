@@ -205,6 +205,18 @@ public sealed class TeamsCallService
 
             _mediaService.Attach(local.AudioSocket, receiveSocket, sendSocket);
             await WaitUntilEstablishedAsync(TimeSpan.FromSeconds(45), cancellationToken).ConfigureAwait(false);
+            if (_call?.Resource?.State != CallState.Established
+                && !_established.Task.IsCompletedSuccessfully)
+            {
+                _logger.LogWarning(
+                    "Teams call {CallId} for meeting {MeetingId} did not establish. Graph calling notifications may not be reaching {NotifyUrl}.",
+                    _call?.Id,
+                    id,
+                    _media.NotificationUrl);
+                _mediaService.Attach(null);
+                return;
+            }
+
             _logger.LogInformation(
                 "Teams call connected as Graph call {CallId} for meeting {MeetingId}. state={State}",
                 _call.Id,
