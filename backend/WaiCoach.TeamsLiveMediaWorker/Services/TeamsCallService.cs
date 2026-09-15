@@ -26,7 +26,12 @@ public sealed class TeamsCallService
     private Guid _activeMeetingId;
     private Guid _lastJoinMeetingId;
     private bool _mediaClientReady;
-    private TaskCompletionSource _established = NewEstablishedSource();
+    private bool _joinInProgress;
+    private bool _joinFinished;
+    private string? _lastCallState;
+    private string? _lastCallId;
+    private string? _lastTerminateReason;
+    private TaskCompletionSource<bool> _joinOutcome = NewJoinOutcomeSource();
 
     public TeamsCallService(
         IOptions<TeamsMediaOptions> media,
@@ -97,8 +102,48 @@ public sealed class TeamsCallService
             lock (_gate)
             {
                 return _call?.Resource?.State == CallState.Established
-                    || _established.Task.IsCompletedSuccessfully;
+                    || (_joinOutcome.Task.IsCompletedSuccessfully && _joinOutcome.Task.Result);
             }
+        }
+    }
+
+    public bool IsJoinInProgress
+    {
+        get { lock (_gate) { return _joinInProgress; } }
+    }
+
+    public bool IsJoinFinished
+    {
+        get { lock (_gate) { return _joinFinished; } }
+    }
+
+    public string? LastCallState
+    {
+        get { lock (_gate) { return _lastCallState; } }
+    }
+
+    public string? LastCallId
+    {
+        get { lock (_gate) { return _lastCallId; } }
+    }
+
+    public string? LastTerminateReason
+    {
+        get { lock (_gate) { return _lastTerminateReason; } }
+    }
+
+    public void BeginJoin(Guid meetingId)
+    {
+        lock (_gate)
+        {
+            _lastJoinMeetingId = meetingId;
+            _activeMeetingId = meetingId;
+            _joinInProgress = true;
+            _joinFinished = false;
+            _lastCallState = "queued";
+            _lastCallId = null;
+            _lastTerminateReason = null;
+            _joinOutcome = NewJoinOutcomeSource();
         }
     }
 
@@ -168,6 +213,11 @@ public sealed class TeamsCallService
             return;
         }
 
+        if (!IsJoinInProgress || LastJoinMeetingId != id)
+        {
+            BeginJoin(id);
+        }
+
         try
         {
             InitializeClient();
@@ -194,11 +244,12 @@ public sealed class TeamsCallService
                 return;
             }
 
-            ResetEstablished();
+            ResetJoinOutcome();
             lock (_gate)
             {
                 _activeMeetingId = id;
                 _lastJoinMeetingId = id;
+                _lastCallState = "joining";
             }
             var chatInfo = new ChatInfo
             {
@@ -221,6 +272,10 @@ public sealed class TeamsCallService
             };
 
             _call = await _client!.Calls().AddAsync(joinParams, Guid.NewGuid()).ConfigureAwait(false);
+            lock (_gate)
+            {
+                _lastCallId = _call.Id;
+            }
             SubscribeCall(_call);
             var local = _call.GetLocalMediaSession();
             var sockets = local.VideoSockets?.ToList() ?? [];
@@ -241,24 +296,28 @@ public sealed class TeamsCallService
             }
 
             _mediaService.Attach(local.AudioSocket, receiveSocket, sendSocket);
-            await WaitUntilEstablishedAsync(TimeSpan.FromSeconds(45), cancellationToken).ConfigureAwait(false);
-            if (_call?.Resource?.State != CallState.Established
-                && !_established.Task.IsCompletedSuccessfully)
+            var established = await WaitUntilEstablishedAsync(TimeSpan.FromSeconds(45), cancellationToken).ConfigureAwait(false);
+            var call = _call;
+            var state = call?.Resource?.State;
+            if (state != CallState.Established && !established)
             {
                 _logger.LogWarning(
-                    "Teams call {CallId} for meeting {MeetingId} did not establish. Graph calling notifications may not be reaching {NotifyUrl}.",
-                    _call?.Id,
+                    "Teams call {CallId} for meeting {MeetingId} did not establish (state={State}). {Reason}",
+                    call?.Id,
                     id,
-                    _media.NotificationUrl);
+                    state,
+                    string.IsNullOrWhiteSpace(_lastTerminateReason)
+                        ? $"Graph notifications were accepted at {_media.NotificationUrl}; the call ended before Established."
+                        : _lastTerminateReason);
                 _mediaService.Attach(null);
                 return;
             }
 
             _logger.LogInformation(
                 "Teams call connected as Graph call {CallId} for meeting {MeetingId}. state={State}",
-                _call.Id,
+                call?.Id,
                 id,
-                _call.Resource?.State);
+                state);
         }
         catch (Exception ex)
         {
@@ -270,6 +329,10 @@ public sealed class TeamsCallService
                 _activeMeetingId = Guid.Empty;
             }
             _mediaService.Attach(null);
+        }
+        finally
+        {
+            MarkJoinFinished();
         }
     }
 
@@ -379,22 +442,34 @@ public sealed class TeamsCallService
         call.OnUpdated += (_, _) =>
         {
             var state = call.Resource?.State;
+            lock (_gate)
+            {
+                _lastCallState = state?.ToString();
+                _lastCallId = call.Id;
+            }
+
             if (state == CallState.Established)
             {
                 _logger.LogInformation("Teams call connected (established) {CallId}.", call.Id);
-                _established.TrySetResult();
+                _joinOutcome.TrySetResult(true);
                 SyncIncomingVideoSubscriptions(call);
             }
             else if (state is CallState.Terminated or CallState.Terminating)
             {
-                _logger.LogInformation("Call disconnected: state {State} for {CallId}.", state, call.Id);
+                RememberTerminateReason(call);
+                _logger.LogInformation(
+                    "Call disconnected: state {State} for {CallId}. {Reason}",
+                    state,
+                    call.Id,
+                    _lastTerminateReason ?? "Graph ended the call.");
+                _joinOutcome.TrySetResult(false);
                 HandleCallTerminated(call.Id);
             }
         };
 
         if (call.Resource?.State == CallState.Established)
         {
-            _established.TrySetResult();
+            _joinOutcome.TrySetResult(true);
         }
 
         try
@@ -502,6 +577,8 @@ public sealed class TeamsCallService
 
     private void HandleCallTerminated(string? callId)
     {
+        RememberTerminateReason(_call);
+        _joinOutcome.TrySetResult(false);
         _mediaService.Detach();
         try
         {
@@ -510,6 +587,37 @@ public sealed class TeamsCallService
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "CallDisconnected handler failed for {CallId}.", callId);
+        }
+    }
+
+    private void RememberTerminateReason(ICall? call)
+    {
+        var info = call?.Resource?.ResultInfo;
+        var reason = info is null
+            ? null
+            : $"Graph result {info.Code}/{info.Subcode}: {info.Message}";
+        lock (_gate)
+        {
+            _lastCallState = call?.Resource?.State?.ToString() ?? _lastCallState;
+            if (!string.IsNullOrWhiteSpace(call?.Id))
+            {
+                _lastCallId = call.Id;
+            }
+
+            if (!string.IsNullOrWhiteSpace(reason))
+            {
+                _lastTerminateReason = reason;
+            }
+        }
+    }
+
+    private void MarkJoinFinished()
+    {
+        lock (_gate)
+        {
+            _joinInProgress = false;
+            _joinFinished = true;
+            _lastCallState ??= _call?.Resource?.State?.ToString();
         }
     }
 
@@ -585,33 +693,35 @@ public sealed class TeamsCallService
         };
     }
 
-    private void ResetEstablished()
-        => _established = NewEstablishedSource();
+    private void ResetJoinOutcome()
+        => _joinOutcome = NewJoinOutcomeSource();
 
-    private static TaskCompletionSource NewEstablishedSource()
+    private static TaskCompletionSource<bool> NewJoinOutcomeSource()
         => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    private async Task WaitUntilEstablishedAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    private async Task<bool> WaitUntilEstablishedAsync(TimeSpan timeout, CancellationToken cancellationToken)
     {
         if (_call?.Resource?.State == CallState.Established)
         {
-            _established.TrySetResult();
-            return;
+            _joinOutcome.TrySetResult(true);
+            return true;
         }
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(timeout);
         try
         {
-            await _established.Task.WaitAsync(cts.Token).ConfigureAwait(false);
+            return await _joinOutcome.Task.WaitAsync(cts.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             _logger.LogWarning(
-                "Teams call {CallId} did not reach Established within {TimeoutSeconds}s. Graph may not be reaching {NotifyUrl}.",
+                "Teams call {CallId} did not reach Established within {TimeoutSeconds}s. Last state={State}. {Reason}",
                 _call?.Id,
                 (int)timeout.TotalSeconds,
-                _media.NotificationUrl);
+                _call?.Resource?.State,
+                _lastTerminateReason ?? $"Graph may not be completing the call at {_media.NotificationUrl}.");
+            return false;
         }
     }
 

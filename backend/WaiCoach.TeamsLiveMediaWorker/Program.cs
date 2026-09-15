@@ -59,8 +59,10 @@ var app = builder.Build();
 app.MapPost("/internal/join/{meetingId:guid}", async (
     Guid meetingId,
     LiveJoinQueue queue,
+    TeamsCallService calls,
     CancellationToken cancellationToken) =>
 {
+    calls.BeginJoin(meetingId);
     await queue.EnqueueAsync(meetingId, cancellationToken);
     return Results.Accepted();
 });
@@ -78,6 +80,11 @@ app.MapGet("/internal/media-status", (TeamsCallService calls, TeamsMediaService 
         lastMeetingId = calls.LastJoinMeetingId,
         attached = media.HasLiveSocket,
         established = calls.IsCallEstablished,
+        joining = calls.IsJoinInProgress,
+        joinFinished = calls.IsJoinFinished,
+        lastCallState = calls.LastCallState,
+        lastCallId = calls.LastCallId,
+        lastTerminateReason = calls.LastTerminateReason,
         config
     });
 });

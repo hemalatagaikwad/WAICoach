@@ -117,14 +117,21 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
                         return false;
                     }
 
-                    if (parsed.Attached
-                        && parsed.Established
-                        && (parsed.MeetingId is null || parsed.MeetingId == meetingId))
+                    var outcome = InterpretJoinPoll(parsed, meetingId);
+                    if (outcome == true)
                     {
                         _logger.LogInformation(
                             "TeamsLiveMediaWorker attached live audio for meeting {MeetingId}.",
                             meetingId);
                         return true;
+                    }
+
+                    if (outcome == false)
+                    {
+                        _logger.LogWarning(
+                            "TeamsLiveMediaWorker finished Join live for meeting {MeetingId} without an established audio socket.",
+                            meetingId);
+                        return false;
                     }
 
                     break;
@@ -189,6 +196,10 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
             && attachedEl.ValueKind is System.Text.Json.JsonValueKind.True;
         var established = root.TryGetProperty("established", out var establishedEl)
             && establishedEl.ValueKind is System.Text.Json.JsonValueKind.True;
+        var joining = root.TryGetProperty("joining", out var joiningEl)
+            && joiningEl.ValueKind is System.Text.Json.JsonValueKind.True;
+        var joinFinished = root.TryGetProperty("joinFinished", out var joinFinishedEl)
+            && joinFinishedEl.ValueKind is System.Text.Json.JsonValueKind.True;
         Guid? meetingId = null;
         if (root.TryGetProperty("meetingId", out var meetingEl)
             && meetingEl.ValueKind == System.Text.Json.JsonValueKind.String
@@ -197,10 +208,43 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
             meetingId = parsed;
         }
 
-        return new LiveMediaStatus(configured, attached, established, meetingId);
+        Guid? lastMeetingId = null;
+        if (root.TryGetProperty("lastMeetingId", out var lastMeetingEl)
+            && lastMeetingEl.ValueKind == System.Text.Json.JsonValueKind.String
+            && Guid.TryParse(lastMeetingEl.GetString(), out var parsedLast))
+        {
+            lastMeetingId = parsedLast;
+        }
+
+        return new LiveMediaStatus(configured, attached, established, joining, joinFinished, meetingId, lastMeetingId);
     }
 
-    private sealed record LiveMediaStatus(bool Configured, bool Attached, bool Established, Guid? MeetingId);
+    internal static bool? InterpretJoinPoll(LiveMediaStatus status, Guid meetingId)
+    {
+        if (status.Attached
+            && status.Established
+            && (status.MeetingId is null || status.MeetingId == meetingId))
+        {
+            return true;
+        }
+
+        var isThisMeeting = status.MeetingId == meetingId || status.LastMeetingId == meetingId;
+        if (isThisMeeting && status.JoinFinished && !status.Attached && !status.Joining)
+        {
+            return false;
+        }
+
+        return null;
+    }
+
+    internal sealed record LiveMediaStatus(
+        bool Configured,
+        bool Attached,
+        bool Established,
+        bool Joining,
+        bool JoinFinished,
+        Guid? MeetingId,
+        Guid? LastMeetingId);
 
     private static string Truncate(string? value)
     {
