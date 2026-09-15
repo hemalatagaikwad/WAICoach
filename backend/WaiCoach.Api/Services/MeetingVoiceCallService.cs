@@ -92,6 +92,9 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         }
 
         await DropPreviousCallAsync(db, meeting, cancellationToken);
+        var joinRuntime = _runtimes.GetOrAdd(meetingId, _ => new CallRuntime());
+        Interlocked.Exchange(ref joinRuntime.OpeningPlayed, 0);
+        Interlocked.Exchange(ref joinRuntime.ListenSkipLogged, 0);
 
         if (!TeamsMeetingUrls.IsNativeTeamsJoinUrl(meeting.JoinUrl))
         {
@@ -136,6 +139,21 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             meeting.Id,
             callId);
 
+        var joinedMeetingId = meeting.Id;
+        var joinedCallId = callId;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(3), CancellationToken.None);
+                await PlayGraphOpeningAsync(joinedMeetingId, joinedCallId, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Delayed opening prompt failed for meeting {MeetingId}.", joinedMeetingId);
+            }
+        }, CancellationToken.None);
+
         return meeting;
     }
 
@@ -176,10 +194,16 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             }
         }
 
+        if (!string.Equals(meeting.AcsCallConnectionId, LiveWorkerJoinMarker, StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(meeting.AcsCallConnectionId))
+        {
+            await DropPreviousCallAsync(db, meeting, cancellationToken);
+        }
+
         meeting.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
         _logger.LogInformation(
-            "Prepared meeting {MeetingId} for live worker join (lobby bypass). Add AI call was left in the meeting.",
+            "Prepared meeting {MeetingId} for live worker join (lobby bypass; mute Add AI call dropped).",
             meetingId);
     }
 
@@ -673,6 +697,13 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         var odataType = ReadString(data, "@odata.type") ?? string.Empty;
         var state = ReadString(data, "state");
         var status = ReadString(data, "status");
+        _logger.LogInformation(
+            "Graph call notification meeting={MeetingId} call={CallId} type={ODataType} state={State} status={Status}",
+            meetingId,
+            callId,
+            odataType,
+            state,
+            status);
         var clientContext = ReadString(data, "clientContext");
         var resolvedMeetingId = meetingId
             ?? TryParseMeetingId(clientContext, null)
@@ -752,10 +783,6 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         CancellationToken cancellationToken)
     {
         var runtime = _runtimes.GetOrAdd(meetingId, _ => new CallRuntime());
-        if (Interlocked.Exchange(ref runtime.OpeningPlayed, 1) == 1)
-        {
-            return;
-        }
 
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<WaiCoachDbContext>();
@@ -772,10 +799,19 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
 
         if (string.IsNullOrWhiteSpace(opening))
         {
+            _logger.LogWarning("No AI opening line to speak for meeting {MeetingId}.", meetingId);
             await StartGraphListenAsync(meetingId, callId, cancellationToken);
             return;
         }
 
+        if (Interlocked.Exchange(ref runtime.OpeningPlayed, 1) == 1)
+        {
+            return;
+        }
+
+        using var graphScope = _scopeFactory.CreateScope();
+        var graph = graphScope.ServiceProvider.GetRequiredService<IGraphCalendarService>();
+        await graph.TryUnmuteCallAsync(callId, meetingId.ToString(), cancellationToken);
         await PlayGraphPromptAsync(meetingId, callId, opening, cancellationToken);
     }
 

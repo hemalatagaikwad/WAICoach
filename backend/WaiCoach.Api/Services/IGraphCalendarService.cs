@@ -47,6 +47,12 @@ public interface IGraphCalendarService
         string clientContext,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Unmutes the bot in a group meeting so playPrompt can be heard.</summary>
+    Task TryUnmuteCallAsync(
+        string callId,
+        string clientContext,
+        CancellationToken cancellationToken = default);
+
     Task StartCallRecordingAsync(
         string callId,
         string clientContext,

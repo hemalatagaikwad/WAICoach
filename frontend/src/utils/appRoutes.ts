@@ -65,7 +65,7 @@ export const LIVE_WORKER_JOIN_MARKER = 'live-worker'
 
 export function joinLiveStatusMessage(meeting: { acsCallConnectionId?: string | null }): string {
   if (meeting.acsCallConnectionId === LIVE_WORKER_JOIN_MARKER) {
-    return 'WAI Coach is joining the Teams meeting. Unmute yourself and speak — this is not a phone ring.'
+    return 'Two-way Join live started. Unmute yourself and speak in the Teams meeting (not a phone ring).'
   }
 
   return 'Join live started, but the VM worker did not accept the join. Teams is still opening. Use Add AI if the coach is missing.'

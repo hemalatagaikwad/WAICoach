@@ -567,6 +567,32 @@ public class GraphCalendarService : IGraphCalendarService
             cancellationToken);
     }
 
+    public async Task TryUnmuteCallAsync(
+        string callId,
+        string clientContext,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var token = await RequireTokenAsync(cancellationToken);
+            var payload = new Dictionary<string, object?>
+            {
+                ["clientContext"] = clientContext
+            };
+            await SendGraphAsync(
+                token,
+                HttpMethod.Post,
+                $"https://graph.microsoft.com/v1.0/communications/calls/{Uri.EscapeDataString(callId)}/unmute",
+                payload,
+                cancellationToken);
+            _logger.LogInformation("Unmuted Graph call {CallId} so the coach can speak in the meeting.", callId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not unmute Graph call {CallId}. Unmute WAI Coach in Teams People if it is silent.", callId);
+        }
+    }
+
     public async Task StartCallRecordingAsync(
         string callId,
         string clientContext,
