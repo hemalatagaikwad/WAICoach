@@ -63,8 +63,12 @@ export function resolveNativeTeamsJoinUrl(meeting: {
 /** Matches MeetingVoiceCallService.LiveWorkerJoinMarker when Join live reached the VM worker. */
 export const LIVE_WORKER_JOIN_MARKER = 'live-worker'
 
-export function joinLiveStatusMessage(_meeting?: { acsCallConnectionId?: string | null }): string {
-  return 'WAI Coach is joining the Teams meeting. Unmute yourself and speak there.'
+export function joinLiveStatusMessage(meeting?: { acsCallConnectionId?: string | null }): string {
+  if (meeting?.acsCallConnectionId === LIVE_WORKER_JOIN_MARKER) {
+    return 'WAI Coach is in the meeting with live audio. Wait for the opening line, then unmute and speak.'
+  }
+
+  return 'WAI Coach joined and can speak, but this meeting path cannot hear you. Use Call learner to talk back.'
 }
 
 /** Forces the desktop Teams app to open a calendar join URL (like answering a join, not a 1:1 ring). */

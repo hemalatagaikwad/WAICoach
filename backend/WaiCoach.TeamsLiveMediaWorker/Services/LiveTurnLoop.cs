@@ -98,7 +98,27 @@ public sealed class LiveTurnLoop
         }
 
         _logger.LogInformation("Live multi-turn listening on the Teams audio socket.");
+        await SpeakOpeningAsync(cancellationToken).ConfigureAwait(false);
         await _livePipeline.RunAsync(_teamsMedia, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task SpeakOpeningAsync(CancellationToken cancellationToken)
+    {
+        var opening = await _conversation.GetOpeningLineAsync(cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(opening))
+        {
+            return;
+        }
+
+        var pcm = await _tts.SynthesizePcmAsync(opening, cancellationToken).ConfigureAwait(false);
+        if (pcm is not { Length: > 0 })
+        {
+            return;
+        }
+
+        _logger.LogInformation("Speaking opening line on the live Teams audio socket ({Length} chars).", opening.Length);
+        await _teamsMedia.SendPcmAsync(pcm, _options.FrameDurationMilliseconds, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private async Task HandleTranscriptAsync(string transcript, int turnNumber, CancellationToken cancellationToken)

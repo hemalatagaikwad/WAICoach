@@ -202,10 +202,17 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             }
         }
 
+        if (!string.Equals(meeting.AcsCallConnectionId, LiveWorkerJoinMarker, StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(meeting.AcsCallConnectionId))
+        {
+            await DropPreviousCallAsync(db, meeting, cancellationToken);
+        }
+
+        meeting.AcsCallConnectionId = LiveWorkerJoinMarker;
         meeting.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
         _logger.LogInformation(
-            "Prepared meeting {MeetingId} for live worker join (lobby bypass). Existing Add AI stay in the roster.",
+            "Prepared meeting {MeetingId} for live worker join (lobby bypass; mute Add AI dropped so live audio can join).",
             meetingId);
     }
 
@@ -443,7 +450,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         var due = await db.MeetingSchedules
             .AsNoTracking()
             .Where(m => m.Status != "Completed"
-                && (m.AcsCallConnectionId == null || m.AcsCallConnectionId == LiveWorkerJoinMarker)
+                && m.AcsCallConnectionId == null
                 && m.JoinUrl != null
                 && (m.JoinUrl.Contains("teams.microsoft.com") || m.JoinUrl.Contains("teams.live.com"))
                 && m.ScheduledAt >= from

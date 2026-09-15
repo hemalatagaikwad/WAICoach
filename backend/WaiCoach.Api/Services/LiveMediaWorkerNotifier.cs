@@ -6,6 +6,14 @@ namespace WaiCoach.Api.Services;
 public interface ILiveMediaWorkerNotifier
 {
     Task<bool> NotifyJoinAsync(Guid meetingId, CancellationToken cancellationToken = default);
+
+    /// <summary>True when the VM worker can join with live meeting audio. Null if the worker is unreachable.</summary>
+    Task<bool?> IsLiveMediaConfiguredAsync(CancellationToken cancellationToken = default);
+
+    Task<bool> WaitUntilMediaAttachedAsync(
+        Guid meetingId,
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
@@ -70,6 +78,125 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
 
         return false;
     }
+
+    public async Task<bool?> IsLiveMediaConfiguredAsync(CancellationToken cancellationToken = default)
+    {
+        var status = await ReadMediaStatusAsync(cancellationToken);
+        return status?.Configured;
+    }
+
+    public async Task<bool> WaitUntilMediaAttachedAsync(
+        Guid meetingId,
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        var bases = _options.NotifyCandidates();
+        if (bases.Count == 0)
+        {
+            return false;
+        }
+
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            foreach (var origin in bases)
+            {
+                try
+                {
+                    var parsed = await ReadMediaStatusAsync(cancellationToken);
+                    if (parsed is null)
+                    {
+                        break;
+                    }
+
+                    if (!parsed.Configured)
+                    {
+                        _logger.LogWarning(
+                            "TeamsLiveMediaWorker is not configured for live meeting audio.");
+                        return false;
+                    }
+
+                    if (parsed.Attached && (parsed.MeetingId is null || parsed.MeetingId == meetingId))
+                    {
+                        _logger.LogInformation(
+                            "TeamsLiveMediaWorker attached live audio for meeting {MeetingId}.",
+                            meetingId);
+                        return true;
+                    }
+
+                    break;
+                }
+                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+                {
+                    _logger.LogDebug(ex, "Live media status poll failed.");
+                }
+            }
+
+            var remaining = deadline - DateTime.UtcNow;
+            if (remaining <= TimeSpan.Zero)
+            {
+                break;
+            }
+
+            await Task.Delay(remaining > TimeSpan.FromSeconds(2) ? TimeSpan.FromSeconds(2) : remaining, cancellationToken);
+        }
+
+        _logger.LogWarning(
+            "TeamsLiveMediaWorker did not attach live audio for meeting {MeetingId} within {TimeoutSeconds}s.",
+            meetingId,
+            (int)timeout.TotalSeconds);
+        return false;
+    }
+
+    private async Task<LiveMediaStatus?> ReadMediaStatusAsync(CancellationToken cancellationToken)
+    {
+        foreach (var origin in _options.NotifyCandidates())
+        {
+            try
+            {
+                using var response = await _httpClient.GetAsync($"{origin}/internal/media-status", cancellationToken);
+                if (!response.IsSuccessStatusCode)
+                {
+                    continue;
+                }
+
+                var body = await response.Content.ReadAsStringAsync(cancellationToken);
+                var parsed = ParseMediaStatus(body);
+                if (parsed is not null)
+                {
+                    return parsed;
+                }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+            {
+                _logger.LogDebug(ex, "Could not read live media status from {Origin}.", origin);
+            }
+        }
+
+        return null;
+    }
+
+    private static LiveMediaStatus? ParseMediaStatus(string? body)
+    {
+        using var json = System.Text.Json.JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
+        var root = json.RootElement;
+        var configured = root.TryGetProperty("configured", out var configuredEl)
+            && configuredEl.ValueKind is System.Text.Json.JsonValueKind.True;
+        var attached = root.TryGetProperty("attached", out var attachedEl)
+            && attachedEl.ValueKind is System.Text.Json.JsonValueKind.True;
+        Guid? meetingId = null;
+        if (root.TryGetProperty("meetingId", out var meetingEl)
+            && meetingEl.ValueKind == System.Text.Json.JsonValueKind.String
+            && Guid.TryParse(meetingEl.GetString(), out var parsed))
+        {
+            meetingId = parsed;
+        }
+
+        return new LiveMediaStatus(configured, attached, meetingId);
+    }
+
+    private sealed record LiveMediaStatus(bool Configured, bool Attached, Guid? MeetingId);
 
     private static string Truncate(string? value)
     {

@@ -40,7 +40,7 @@ public interface IMeetingVoiceCallService
     Task TryConnectDueMeetingsAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Lobby bypass for Join live. Does not hang up an existing Add AI join.
+    /// Lobby bypass, then hang up a mute Add AI join so the VM worker can use live meeting audio.
     /// </summary>
     Task PrepareLiveWorkerJoinAsync(Guid meetingId, CancellationToken cancellationToken = default);
 }

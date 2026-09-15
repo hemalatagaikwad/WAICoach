@@ -23,6 +23,7 @@ public sealed class TeamsCallService
     private readonly object _gate = new();
     private ICommunicationsClient? _client;
     private ICall? _call;
+    private Guid _activeMeetingId;
     private TaskCompletionSource _established = NewEstablishedSource();
 
     public TeamsCallService(
@@ -53,6 +54,29 @@ public sealed class TeamsCallService
     }
 
     public event Action? CallDisconnected;
+
+    public Guid? ActiveMeetingId
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _activeMeetingId == Guid.Empty ? null : _activeMeetingId;
+            }
+        }
+    }
+
+    public bool IsCallEstablished
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _call?.Resource?.State == CallState.Established
+                    || _established.Task.IsCompletedSuccessfully;
+            }
+        }
+    }
 
     public void EnsureInitialized() => InitializeClient();
 
@@ -135,6 +159,10 @@ public sealed class TeamsCallService
             }
 
             ResetEstablished();
+            lock (_gate)
+            {
+                _activeMeetingId = id;
+            }
             var chatInfo = new ChatInfo
             {
                 ThreadId = join.ThreadId,
@@ -188,6 +216,10 @@ public sealed class TeamsCallService
             _logger.LogError(
                 ex,
                 "Could not join live Teams media. Typical causes: not Windows x64, missing cert, media ports blocked, or NotificationUrl unreachable. Existing Call learner still uses service-hosted media.");
+            lock (_gate)
+            {
+                _activeMeetingId = Guid.Empty;
+            }
             _mediaService.Attach(null);
         }
     }
@@ -206,6 +238,10 @@ public sealed class TeamsCallService
     public async Task HangUpAsync()
     {
         var call = Interlocked.Exchange(ref _call, null);
+        lock (_gate)
+        {
+            _activeMeetingId = Guid.Empty;
+        }
         if (call is null)
         {
             _mediaService.Detach();

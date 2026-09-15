@@ -401,30 +401,17 @@ public class MeetingSchedulesController : ControllerBase
             return StatusCode(502, new { message = "Unable to start conversation with AI customer.", detail = ex.Message });
         }
 
-        try
+        var liveConfigured = await _liveWorker.IsLiveMediaConfiguredAsync(cancellationToken) == true;
+        if (liveConfigured)
         {
-            await _voiceCallService.PrepareLiveWorkerJoinAsync(id, cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Lobby bypass failed for live join {MeetingId}.", id);
-        }
-
-        await _db.Entry(meeting).ReloadAsync(cancellationToken);
-
-        var coachVisible = false;
-        try
-        {
-            var connected = await _voiceCallService.ConnectAsync(id, force: false, cancellationToken);
-            coachVisible = !string.IsNullOrWhiteSpace(connected.AcsCallConnectionId)
-                && !MeetingVoiceCallService.IsLiveWorkerJoinMarker(connected.AcsCallConnectionId);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(
-                ex,
-                "Add AI join failed during Join live {MeetingId}. The VM worker may still join.",
-                id);
+            try
+            {
+                await _voiceCallService.PrepareLiveWorkerJoinAsync(id, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Lobby bypass failed for live join {MeetingId}.", id);
+            }
         }
 
         await _db.Entry(meeting).ReloadAsync(cancellationToken);
@@ -432,20 +419,46 @@ public class MeetingSchedulesController : ControllerBase
         meeting.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync(cancellationToken);
 
-        var notified = await _liveWorker.NotifyJoinAsync(meeting.Id, cancellationToken);
-        if (!coachVisible && !notified)
+        var notified = false;
+        var liveAttached = false;
+        if (liveConfigured)
         {
-            return StatusCode(StatusCodes.Status503ServiceUnavailable, new
+            notified = await _liveWorker.NotifyJoinAsync(meeting.Id, cancellationToken);
+            if (notified)
             {
-                message = "WAI Coach could not join the Teams meeting. Check Graph calling and the VM worker on port 5290."
-            });
+                liveAttached = await _liveWorker.WaitUntilMediaAttachedAsync(
+                    meeting.Id,
+                    TimeSpan.FromSeconds(50),
+                    cancellationToken);
+            }
         }
 
-        if (!coachVisible && notified)
+        if (!liveAttached)
         {
-            meeting.AcsCallConnectionId = MeetingVoiceCallService.LiveWorkerJoinMarker;
-            meeting.UpdatedAt = DateTime.UtcNow;
-            await _db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                var connected = await _voiceCallService.ConnectAsync(id, force: liveConfigured, cancellationToken);
+                var coachVisible = !string.IsNullOrWhiteSpace(connected.AcsCallConnectionId)
+                    && !MeetingVoiceCallService.IsLiveWorkerJoinMarker(connected.AcsCallConnectionId);
+                if (!coachVisible && !notified)
+                {
+                    return StatusCode(StatusCodes.Status503ServiceUnavailable, new
+                    {
+                        message = "WAI Coach could not join the Teams meeting. Check Graph calling and the VM worker on port 5290."
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Add AI fallback failed after live media did not attach for {MeetingId}.", id);
+                if (!notified)
+                {
+                    return StatusCode(StatusCodes.Status503ServiceUnavailable, new
+                    {
+                        message = "WAI Coach could not join the Teams meeting. Check Graph calling and the VM worker on port 5290."
+                    });
+                }
+            }
         }
 
         var updated = await LoadMeetingAsync(meeting.Id, cancellationToken);

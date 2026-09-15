@@ -71,6 +71,21 @@ public sealed class LiveConversationHost : ILiveConversation
         return turn;
     }
 
+    public async Task<string?> GetOpeningLineAsync(CancellationToken cancellationToken = default)
+    {
+        if (_sessionId == Guid.Empty)
+        {
+            return null;
+        }
+
+        var snapshot = await _api.GetSessionAsync(_sessionId, cancellationToken);
+        var opening = snapshot?.Messages
+            .Where(m => string.Equals(m.SenderType, "AI", StringComparison.OrdinalIgnoreCase))
+            .Select(m => m.Message)
+            .LastOrDefault(text => !string.IsNullOrWhiteSpace(text));
+        return string.IsNullOrWhiteSpace(opening) ? null : opening.Trim();
+    }
+
     public async Task VerifyPersistedAsync(CancellationToken cancellationToken = default)
     {
         if (_sessionId == Guid.Empty)
