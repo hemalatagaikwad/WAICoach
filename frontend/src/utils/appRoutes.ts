@@ -68,7 +68,7 @@ export function joinLiveStatusMessage(meeting?: { acsCallConnectionId?: string |
     return 'WAI Coach is in the meeting with live audio. After the opening line, unmute and speak — it will reply.'
   }
 
-  return 'WAI Coach is joining the Teams meeting. Unmute yourself and speak there.'
+  return 'WAI Coach is joining the Teams meeting. After it speaks, unmute and talk there.'
 }
 
 /** Forces the desktop Teams app to open a calendar join URL (like answering a join, not a 1:1 ring). */

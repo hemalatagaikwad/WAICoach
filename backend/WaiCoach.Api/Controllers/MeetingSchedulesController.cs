@@ -401,53 +401,54 @@ public class MeetingSchedulesController : ControllerBase
             return StatusCode(502, new { message = "Unable to start conversation with AI customer.", detail = ex.Message });
         }
 
+        var liveReady = await _liveWorker.IsLiveMediaConfiguredAsync(cancellationToken) == true;
         try
         {
-            await _voiceCallService.PrepareLiveWorkerJoinAsync(id, cancellationToken);
+            await _voiceCallService.PrepareLiveWorkerJoinAsync(id, dropExistingJoin: liveReady, cancellationToken);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Lobby bypass failed for live join {MeetingId}.", id);
         }
 
-        await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
-
-        await _db.Entry(meeting).ReloadAsync(cancellationToken);
-        meeting.Status = "InProgress";
-        meeting.UpdatedAt = DateTime.UtcNow;
-        await _db.SaveChangesAsync(cancellationToken);
-
-        var notified = await _liveWorker.NotifyJoinAsync(meeting.Id, cancellationToken);
         var liveAttached = false;
-        if (notified)
+        if (liveReady)
         {
-            liveAttached = await _liveWorker.WaitUntilMediaAttachedAsync(
-                meeting.Id,
-                TimeSpan.FromSeconds(50),
-                cancellationToken);
+            await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
+            var notified = await _liveWorker.NotifyJoinAsync(meeting.Id, cancellationToken);
+            if (notified)
+            {
+                liveAttached = await _liveWorker.WaitUntilMediaAttachedAsync(
+                    meeting.Id,
+                    TimeSpan.FromSeconds(12),
+                    cancellationToken);
+            }
+        }
+        else
+        {
+            await _liveWorker.NotifyJoinAsync(meeting.Id, cancellationToken);
         }
 
         if (!liveAttached)
         {
-            _logger.LogWarning(
-                "VM live audio did not attach for meeting {MeetingId}. Falling back to speak-only Add AI.",
-                id);
             try
             {
                 await _voiceCallService.ConnectAsync(id, force: true, cancellationToken);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Add AI fallback failed for live join {MeetingId}.", id);
-                if (!notified)
+                _logger.LogWarning(ex, "Add AI join failed during Join live {MeetingId}.", id);
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new
                 {
-                    return StatusCode(StatusCodes.Status503ServiceUnavailable, new
-                    {
-                        message = "Join live needs the VM worker on port 5290 with liveMediaConfigured=True."
-                    });
-                }
+                    message = "WAI Coach could not join the Teams meeting. Check Graph calling and lobby settings."
+                });
             }
         }
+
+        await _db.Entry(meeting).ReloadAsync(cancellationToken);
+        meeting.Status = "InProgress";
+        meeting.UpdatedAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync(cancellationToken);
 
         var updated = await LoadMeetingAsync(meeting.Id, cancellationToken);
         return Ok(MeetingScheduleMapper.ToDto(updated!, _appOptions));

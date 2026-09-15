@@ -67,13 +67,18 @@ app.MapPost("/internal/join/{meetingId:guid}", async (
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
-app.MapGet("/internal/media-status", (TeamsCallService calls, TeamsMediaService media) => Results.Ok(new
+app.MapGet("/internal/media-status", (TeamsCallService calls, TeamsMediaService media) =>
 {
-    configured = calls.IsLiveMediaConfigured,
-    meetingId = calls.ActiveMeetingId,
-    attached = media.HasLiveSocket,
-    established = calls.IsCallEstablished
-}));
+    var config = calls.DescribeLiveMediaConfig();
+    return Results.Ok(new
+    {
+        configured = calls.IsLiveMediaConfigured,
+        meetingId = calls.ActiveMeetingId,
+        attached = media.HasLiveSocket,
+        established = calls.IsCallEstablished,
+        config
+    });
+});
 
 MapCallingCallback(app);
 

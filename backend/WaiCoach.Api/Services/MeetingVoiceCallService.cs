@@ -167,6 +167,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
 
     public async Task PrepareLiveWorkerJoinAsync(
         Guid meetingId,
+        bool dropExistingJoin = true,
         CancellationToken cancellationToken = default)
     {
         using var scope = _scopeFactory.CreateScope();
@@ -202,18 +203,24 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             }
         }
 
-        if (!string.Equals(meeting.AcsCallConnectionId, LiveWorkerJoinMarker, StringComparison.OrdinalIgnoreCase)
+        if (dropExistingJoin
+            && !string.Equals(meeting.AcsCallConnectionId, LiveWorkerJoinMarker, StringComparison.OrdinalIgnoreCase)
             && !string.IsNullOrWhiteSpace(meeting.AcsCallConnectionId))
         {
             await DropPreviousCallAsync(db, meeting, cancellationToken);
         }
 
-        meeting.AcsCallConnectionId = LiveWorkerJoinMarker;
+        if (dropExistingJoin)
+        {
+            meeting.AcsCallConnectionId = LiveWorkerJoinMarker;
+        }
+
         meeting.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
         _logger.LogInformation(
-            "Prepared meeting {MeetingId} for VM live audio (lobby bypass; mute Add AI dropped).",
-            meetingId);
+            "Prepared meeting {MeetingId} for live join (lobby bypass; dropExisting={Drop}).",
+            meetingId,
+            dropExistingJoin);
     }
 
     public async Task<MeetingSchedule> CallLearnerAsync(

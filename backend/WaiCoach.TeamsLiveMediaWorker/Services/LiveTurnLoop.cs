@@ -92,8 +92,7 @@ public sealed class LiveTurnLoop
     {
         if (string.IsNullOrWhiteSpace(_speech.SubscriptionKey))
         {
-            _logger.LogWarning("Live listen needs Azure Speech keys (AzureSpeech:SubscriptionKey and Region).");
-            await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
+            _logger.LogWarning("Live listen needs Azure Speech keys. Leaving the live call so Add AI can speak.");
             return;
         }
 

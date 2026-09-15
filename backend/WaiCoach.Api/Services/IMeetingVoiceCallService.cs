@@ -42,5 +42,8 @@ public interface IMeetingVoiceCallService
     /// <summary>
     /// Lobby bypass, then hang up mute Add AI so the VM worker can hear and reply in the meeting.
     /// </summary>
-    Task PrepareLiveWorkerJoinAsync(Guid meetingId, CancellationToken cancellationToken = default);
+    Task PrepareLiveWorkerJoinAsync(
+        Guid meetingId,
+        bool dropExistingJoin = true,
+        CancellationToken cancellationToken = default);
 }

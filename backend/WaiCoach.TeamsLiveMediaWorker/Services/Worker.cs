@@ -13,6 +13,7 @@ public sealed class Worker : BackgroundService
     private readonly LiveConversationHost _conversation;
     private readonly LiveJoinQueue _joins;
     private readonly TeamsMediaOptions _options;
+    private readonly AzureSpeechOptions _speech;
     private readonly ILogger<Worker> _logger;
 
     public Worker(
@@ -23,6 +24,7 @@ public sealed class Worker : BackgroundService
         LiveConversationHost conversation,
         LiveJoinQueue joins,
         IOptions<TeamsMediaOptions> options,
+        IOptions<AzureSpeechOptions> speech,
         ILogger<Worker> logger)
     {
         _api = api;
@@ -32,6 +34,7 @@ public sealed class Worker : BackgroundService
         _conversation = conversation;
         _joins = joins;
         _options = options.Value;
+        _speech = speech.Value;
         _logger = logger;
     }
 
@@ -128,7 +131,17 @@ public sealed class Worker : BackgroundService
         {
             _conversation.BindToMeeting(meetingId);
             await _conversation.AttachExistingMeetingSessionAsync(meetingId, stoppingToken);
-            await _teamsCall.TryJoinAndAttachAsync(meetingId, stoppingToken);
+
+            if (string.IsNullOrWhiteSpace(_speech.SubscriptionKey))
+            {
+                _logger.LogWarning(
+                    "Skipping live Teams audio for meeting {MeetingId}; AzureSpeech:SubscriptionKey is empty on the worker.",
+                    meetingId);
+            }
+            else
+            {
+                await _teamsCall.TryJoinAndAttachAsync(meetingId, stoppingToken);
+            }
 
             _logger.LogInformation(
                 "Join live attempt finished for meeting {MeetingId}. Live audio socket attached={Attached}.",

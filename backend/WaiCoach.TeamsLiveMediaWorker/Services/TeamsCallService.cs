@@ -89,6 +89,18 @@ public sealed class TeamsCallService
         && !string.IsNullOrWhiteSpace(_graph.ClientSecret)
         && !string.IsNullOrWhiteSpace(_graph.TenantId);
 
+    public object DescribeLiveMediaConfig() => new
+    {
+        configured = IsLiveMediaConfigured,
+        enableLive = _media.EnableLiveTeamsMedia,
+        hasThumbprint = !string.IsNullOrWhiteSpace(_media.CertificateThumbprint),
+        hasFqdn = !string.IsNullOrWhiteSpace(_media.ServiceFqdn),
+        hasNotify = !string.IsNullOrWhiteSpace(_media.NotificationUrl),
+        hasClientId = !string.IsNullOrWhiteSpace(_graph.ClientId),
+        hasSecret = !string.IsNullOrWhiteSpace(_graph.ClientSecret),
+        hasTenant = !string.IsNullOrWhiteSpace(_graph.TenantId)
+    };
+
     public void LogIncompleteLiveMediaConfig()
     {
         _logger.LogWarning(
