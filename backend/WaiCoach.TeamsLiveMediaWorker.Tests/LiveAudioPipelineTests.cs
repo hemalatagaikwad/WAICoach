@@ -111,6 +111,55 @@ public sealed class LiveAudioPipelineTests
         await running;
     }
 
+    [Fact]
+    public void SilencePcm_IsNotTreatedAsVoice()
+    {
+        Assert.False(LiveAudioPipeline.HasVoiceEnergy(new byte[PcmFrameAssembler.Pcm16KMono20MsBytes]));
+    }
+
+    [Fact]
+    public void LoudPcm_IsTreatedAsVoice()
+    {
+        Assert.True(LiveAudioPipeline.HasVoiceEnergy(LoudPcmFrame()));
+    }
+
+    [Fact]
+    public async Task LearnerTalkingOverCoach_StopsPlayback()
+    {
+        var speech = new FakeSpeechSession();
+        var tts = new FakeTts { StreamDelay = TimeSpan.FromMilliseconds(800) };
+        var transport = new FakeTeamsAudioTransport();
+        var pipeline = CreatePipeline(speech, new FakeConversation(), tts);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var running = pipeline.RunAsync(transport, cts.Token);
+
+        await WaitUntilAsync(() => speech.Started, cts.Token);
+        speech.RaiseFinal("Can we start the kickoff now?");
+        await WaitUntilAsync(() => transport.IsPlaying, cts.Token);
+        await Task.Delay(300, cts.Token);
+
+        for (var i = 0; i < 12; i++)
+        {
+            transport.RaisePcm(LoudPcmFrame());
+        }
+
+        await WaitUntilAsync(() => !transport.IsPlaying, cts.Token);
+
+        cts.Cancel();
+        await running;
+    }
+
+    private static byte[] LoudPcmFrame()
+    {
+        var pcm = new byte[PcmFrameAssembler.Pcm16KMono20MsBytes];
+        for (var i = 0; i < pcm.Length; i += 2)
+        {
+            BitConverter.GetBytes((short)18000).CopyTo(pcm, i);
+        }
+
+        return pcm;
+    }
+
     private static LiveAudioPipeline CreatePipeline(
         FakeSpeechSession speech,
         ILiveConversation conversation,
@@ -233,6 +282,7 @@ public sealed class LiveAudioPipelineTests
         public int Calls { get; private set; }
         public string? LastText { get; private set; }
         public byte[] Audio { get; set; } = new byte[PcmFrameAssembler.Pcm16KMono20MsBytes];
+        public TimeSpan StreamDelay { get; set; }
 
         public Task<byte[]?> SynthesizePcmAsync(string text, CancellationToken cancellationToken = default)
         {
@@ -241,15 +291,20 @@ public sealed class LiveAudioPipelineTests
             return Task.FromResult<byte[]?>(Audio);
         }
 
-        public Task SynthesizeStreamingAsync(
+        public async Task SynthesizeStreamingAsync(
             string text,
             Action<byte[]> onPcmChunk,
             CancellationToken cancellationToken = default)
         {
             Calls++;
             LastText = text;
+            if (StreamDelay > TimeSpan.Zero)
+            {
+                await Task.Delay(StreamDelay, cancellationToken);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
             onPcmChunk(Audio);
-            return Task.CompletedTask;
         }
 
         public string WriteWavFile(byte[] pcm, int sampleRate = 16000, string fileName = "phase6.wav")

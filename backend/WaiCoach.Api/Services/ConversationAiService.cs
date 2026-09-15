@@ -61,7 +61,7 @@ public class ConversationAiService : IConversationAiService
             _azureOpenAI,
             _options,
             messages,
-            spokenTurn ? 180 : null);
+            spokenTurn ? 120 : null);
 
         try
         {
@@ -113,7 +113,7 @@ public class ConversationAiService : IConversationAiService
     private static string BuildConversationSystemPrompt(Scenario scenario, bool spokenTurn = false)
     {
         var lengthRule = spokenTurn
-            ? "Keep spoken replies to 1-2 short sentences so they can be read aloud quickly."
+            ? "Speak as if you are on a live phone call. Keep spoken replies to 1-2 short sentences so they can be read aloud quickly. Ask at most one question. Do not list items."
             : "Keep replies concise (2-5 sentences) and conversational.";
         var baseInstructions =
             $"""

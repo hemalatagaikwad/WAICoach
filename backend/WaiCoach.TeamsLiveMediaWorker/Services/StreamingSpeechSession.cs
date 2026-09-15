@@ -29,6 +29,8 @@ public sealed class StreamingSpeechSession : ISpeechSession
         _logger = logger;
         var config = SpeechConfig.FromSubscription(options.SubscriptionKey, options.Region);
         config.SpeechRecognitionLanguage = options.Language;
+        var silenceMs = Math.Clamp(options.SegmentationSilenceTimeoutMs, 100, 5000);
+        config.SetProperty(PropertyId.Speech_SegmentationSilenceTimeoutMs, silenceMs.ToString());
 
         var format = AudioStreamFormat.GetWaveFormatPCM(sampleRate, 16, 1);
         _pushStream = AudioInputStream.CreatePushStream(format);

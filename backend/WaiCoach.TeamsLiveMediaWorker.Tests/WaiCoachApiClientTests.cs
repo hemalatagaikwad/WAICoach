@@ -23,6 +23,7 @@ public sealed class WaiCoachApiClientTests
 
         Assert.NotNull(handler.Last);
         Assert.Contains("skipTeamsSpeak=true", handler.Last!.RequestUri!.Query, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("spokenTurn=true", handler.Last.RequestUri.Query, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("/api/sessions/", handler.Last.RequestUri.AbsolutePath, StringComparison.OrdinalIgnoreCase);
     }
 

@@ -95,6 +95,7 @@ public class SessionsController : ControllerBase
         Guid id,
         [FromBody] SendMessageRequest request,
         [FromQuery] bool skipTeamsSpeak = false,
+        [FromQuery] bool spokenTurn = false,
         CancellationToken cancellationToken = default)
     {
         if (!ModelState.IsValid)
@@ -123,7 +124,8 @@ public class SessionsController : ControllerBase
             var (userMessage, aiMessage) = await _practiceSessionService.ReplyToUserAsync(
                 session,
                 request.Message,
-                cancellationToken);
+                cancellationToken,
+                spokenTurn);
             await _db.SaveChangesAsync(cancellationToken);
 
             if (!skipTeamsSpeak)

@@ -763,6 +763,12 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             && string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase))
         {
             MarkPlaying(resolvedMeetingId.Value, false);
+            var playingRuntime = _runtimes.GetOrAdd(resolvedMeetingId.Value, _ => new CallRuntime());
+            if (Volatile.Read(ref playingRuntime.CombinedPlayListen) == 1)
+            {
+                return;
+            }
+
             await StartGraphListenAsync(resolvedMeetingId.Value, callId, cancellationToken);
             return;
         }
@@ -869,6 +875,20 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
 
             using var scope = _scopeFactory.CreateScope();
             var graph = scope.ServiceProvider.GetRequiredService<IGraphCalendarService>();
+            if (IsTwoWayPeerCall(callId))
+            {
+                if (await TryPlayAndListenAsync(
+                    meetingId,
+                    callId,
+                    mediaUri,
+                    EstimateWavDurationSeconds(audio),
+                    graph,
+                    cancellationToken))
+                {
+                    return;
+                }
+            }
+
             await graph.PlayCallPromptAsync(callId, mediaUri, meetingId.ToString(), cancellationToken);
         }
         catch (Exception ex)
@@ -886,6 +906,48 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
 
             _logger.LogError(ex, "Graph playPrompt failed for meeting {MeetingId}", meetingId);
             await StartGraphListenAsync(meetingId, callId, cancellationToken);
+        }
+    }
+
+    private async Task<bool> TryPlayAndListenAsync(
+        Guid meetingId,
+        string callId,
+        string mediaUri,
+        int promptSeconds,
+        IGraphCalendarService graph,
+        CancellationToken cancellationToken)
+    {
+        var runtime = _runtimes.GetOrAdd(meetingId, _ => new CallRuntime());
+        if (Interlocked.Exchange(ref runtime.Listening, 1) == 1)
+        {
+            return false;
+        }
+
+        var generation = Interlocked.Increment(ref runtime.ListenGeneration);
+        try
+        {
+            await graph.StartCallRecordingAsync(callId, meetingId.ToString(), cancellationToken, mediaUri);
+            Interlocked.Exchange(ref runtime.CombinedPlayListen, 1);
+            ScheduleListenWatchdog(meetingId, callId, generation, promptSeconds);
+            _logger.LogInformation(
+                "Playing the coach reply and listening on the same Graph turn for meeting {MeetingId} (prompt ~{PromptSeconds}s).",
+                meetingId,
+                promptSeconds);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Interlocked.Exchange(ref runtime.Listening, 0);
+            if (IsCallGone(ex))
+            {
+                throw;
+            }
+
+            _logger.LogWarning(
+                ex,
+                "Combined play-and-listen failed for meeting {MeetingId}; falling back to playPrompt then a separate listen.",
+                meetingId);
+            return false;
         }
     }
 
@@ -965,6 +1027,8 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         var runtime = _runtimes.GetOrAdd(meetingId, _ => new CallRuntime());
         Interlocked.Increment(ref runtime.ListenGeneration);
         Interlocked.Exchange(ref runtime.Listening, 0);
+        Interlocked.Exchange(ref runtime.CombinedPlayListen, 0);
+        MarkPlaying(meetingId, false);
 
         if (string.IsNullOrWhiteSpace(location))
         {
@@ -1270,6 +1334,16 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         meeting.PracticeSession = session;
     }
 
+    private static int EstimateWavDurationSeconds(byte[] audio)
+    {
+        if (audio.Length < 44)
+        {
+            return 1;
+        }
+
+        return Math.Max(1, (int)Math.Ceiling((audio.Length - 44) / 32000.0));
+    }
+
     private static Guid? TryParseMeetingId(string? operationContext, string? correlationId)
     {
         if (Guid.TryParse(operationContext, out var fromContext))
@@ -1280,10 +1354,11 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         return Guid.TryParse(correlationId, out var fromCorrelation) ? fromCorrelation : null;
     }
 
-    private void ScheduleListenWatchdog(Guid meetingId, string callId, int generation)
+    private void ScheduleListenWatchdog(Guid meetingId, string callId, int generation, int extraSeconds = 0)
     {
         var waitSeconds = Math.Clamp(_graphOptions.MaxTurnSeconds, 1, 60)
             + Math.Clamp(_graphOptions.StartSilenceSeconds, 1, 30)
+            + Math.Clamp(extraSeconds, 0, 120)
             + 5;
         _ = Task.Run(async () =>
         {
@@ -1355,6 +1430,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         public int Listening;
         public int ListenSkipLogged;
         public int TwoWayAudio;
+        public int CombinedPlayListen;
         public int ListenGeneration;
     }
 }

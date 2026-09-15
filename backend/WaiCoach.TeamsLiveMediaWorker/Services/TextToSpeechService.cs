@@ -81,11 +81,19 @@ public sealed class TextToSpeechService : ITextToSpeechService
         var config = CreateSynthesisConfig();
         using var synthesizer = new SpeechSynthesizer(config, null);
         cancellationToken.ThrowIfCancellationRequested();
-        using var result = await synthesizer.SpeakTextAsync(text.Trim()).ConfigureAwait(false);
+        using var result = await synthesizer.SpeakSsmlAsync(
+            BuildFasterSpeechSsml(text.Trim(), config.SpeechSynthesisVoiceName, _speech.Language)).ConfigureAwait(false);
         if (result.Reason != ResultReason.SynthesizingAudioCompleted || result.AudioData is not { Length: > 0 })
         {
-            LogSynthesisFailure(result);
-            return null;
+            using var fallback = await synthesizer.SpeakTextAsync(text.Trim()).ConfigureAwait(false);
+            if (fallback.Reason != ResultReason.SynthesizingAudioCompleted || fallback.AudioData is not { Length: > 0 })
+            {
+                LogSynthesisFailure(fallback);
+                return null;
+            }
+
+            _logger.LogInformation("TTS produced {Bytes} bytes of 16 kHz PCM.", fallback.AudioData.Length);
+            return fallback.AudioData;
         }
 
         _logger.LogInformation("TTS produced {Bytes} bytes of 16 kHz PCM.", result.AudioData.Length);
@@ -125,12 +133,21 @@ public sealed class TextToSpeechService : ITextToSpeechService
             }
         });
 
-        using var result = await synthesizer.SpeakTextAsync(text).ConfigureAwait(false);
+        using var result = await synthesizer.SpeakSsmlAsync(
+            BuildFasterSpeechSsml(text, config.SpeechSynthesisVoiceName, _speech.Language)).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         if (result.Reason == ResultReason.Canceled)
         {
             LogSynthesisFailure(result);
-            throw new InvalidOperationException("Azure Speech TTS was canceled.");
+            using var fallback = await synthesizer.SpeakTextAsync(text).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (fallback.Reason != ResultReason.SynthesizingAudioCompleted)
+            {
+                LogSynthesisFailure(fallback);
+                throw new InvalidOperationException("Azure Speech TTS was canceled.");
+            }
+
+            return;
         }
 
         if (result.Reason != ResultReason.SynthesizingAudioCompleted)
@@ -164,6 +181,25 @@ public sealed class TextToSpeechService : ITextToSpeechService
 
         _logger.LogWarning("TTS failed. Reason={Reason}", result.Reason);
     }
+
+    internal static string BuildFasterSpeechSsml(string text, string? voiceName, string? language)
+    {
+        var lang = string.IsNullOrWhiteSpace(language) ? "en-US" : language;
+        var voice = string.IsNullOrWhiteSpace(voiceName) ? "en-US-JennyNeural" : voiceName;
+        return
+            $"<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" xml:lang=\"{XmlEscape(lang)}\">" +
+            $"<voice name=\"{XmlEscape(voice)}\">" +
+            $"<prosody rate=\"+20%\">{XmlEscape(text)}</prosody>" +
+            "</voice></speak>";
+    }
+
+    private static string XmlEscape(string value)
+        => value
+            .Replace("&", "&amp;", StringComparison.Ordinal)
+            .Replace("<", "&lt;", StringComparison.Ordinal)
+            .Replace(">", "&gt;", StringComparison.Ordinal)
+            .Replace("\"", "&quot;", StringComparison.Ordinal)
+            .Replace("'", "&apos;", StringComparison.Ordinal);
 
     private static byte[] WrapWav(byte[] pcm, int sampleRate)
     {

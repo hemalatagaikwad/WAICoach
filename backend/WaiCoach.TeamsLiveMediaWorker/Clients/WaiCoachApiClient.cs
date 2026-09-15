@@ -104,7 +104,7 @@ public sealed class WaiCoachApiClient
         CancellationToken cancellationToken = default)
     {
         using var response = await _httpClient.PostAsJsonAsync(
-            $"api/sessions/{sessionId}/messages?skipTeamsSpeak=true",
+            $"api/sessions/{sessionId}/messages?skipTeamsSpeak=true&spokenTurn=true",
             new { message },
             JsonOptions,
             cancellationToken);

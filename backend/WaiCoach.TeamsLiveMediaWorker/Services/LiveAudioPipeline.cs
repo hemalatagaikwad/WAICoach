@@ -49,7 +49,7 @@ public sealed class LiveAudioPipeline
             SingleReader = true,
             SingleWriter = false
         });
-        var outgoing = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(OutgoingQueueCapacity)
+        var outgoing = Channel.CreateBounded<PlaybackFrame>(new BoundedChannelOptions(OutgoingQueueCapacity)
         {
             FullMode = BoundedChannelFullMode.Wait,
             SingleReader = true,
@@ -65,6 +65,10 @@ public sealed class LiveAudioPipeline
         var turnGate = new SemaphoreSlim(1, 1);
         var droppedIncoming = 0;
         var receivedFrames = 0;
+        var playbackGeneration = 0;
+        var bargeInVoicedFrames = 0;
+        var playingSinceUtc = DateTime.MinValue;
+        CancellationTokenSource? ttsCts = null;
 
         void OnPcm(byte[] pcm)
         {
@@ -125,7 +129,7 @@ public sealed class LiveAudioPipeline
             var outgoingTask = PumpOutgoingAsync(outgoing.Reader, transport, ct);
 
             _logger.LogInformation(
-                "Live audio pipeline is running. Barge-in is not enabled (TTS echo would be transcribed without AEC).");
+                "Live audio pipeline is running. The coach stops if the learner talks over it.");
 
             await Task.WhenAny(incomingTask, conversationTask, outgoingTask, WaitForCancelAsync(ct))
                 .ConfigureAwait(false);
@@ -183,9 +187,11 @@ public sealed class LiveAudioPipeline
 
                     if (audio.IsPlaying)
                     {
+                        TryBargeIn(pcm, audio);
                         continue;
                     }
 
+                    bargeInVoicedFrames = 0;
                     try
                     {
                         session.WritePcm(pcm);
@@ -203,7 +209,7 @@ public sealed class LiveAudioPipeline
 
         async Task ProcessTranscriptsAsync(
             ChannelReader<string> reader,
-            ChannelWriter<byte[]> writer,
+            ChannelWriter<PlaybackFrame> writer,
             ITeamsAudioTransport audio,
             SemaphoreSlim gate,
             CancellationToken token)
@@ -238,7 +244,7 @@ public sealed class LiveAudioPipeline
 
         async Task HandleTurnAsync(
             string transcript,
-            ChannelWriter<byte[]> writer,
+            ChannelWriter<PlaybackFrame> writer,
             ITeamsAudioTransport audio,
             CancellationToken token)
         {
@@ -282,39 +288,59 @@ public sealed class LiveAudioPipeline
             }
 
             var assembler = new PcmFrameAssembler(FrameBytes());
+            var generation = Volatile.Read(ref playbackGeneration);
+            using var turnTts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            turnTts.CancelAfter(TimeSpan.FromSeconds(TtsTimeoutSeconds));
+            ttsCts = turnTts;
+            bargeInVoicedFrames = 0;
+            playingSinceUtc = DateTime.UtcNow;
             audio.IsPlaying = true;
             try
             {
                 _logger.LogInformation("TTS started.");
-                using var ttsTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-                ttsTimeout.CancelAfter(TimeSpan.FromSeconds(TtsTimeoutSeconds));
 
                 await _tts.SynthesizeStreamingAsync(
                     turn.AiText,
                     chunk =>
                     {
+                        if (generation != Volatile.Read(ref playbackGeneration))
+                        {
+                            return;
+                        }
+
                         foreach (var frame in assembler.Push(chunk))
                         {
-                            if (!writer.TryWrite(frame))
+                            var item = new PlaybackFrame(generation, frame);
+                            if (!writer.TryWrite(item))
                             {
-                                writer.WriteAsync(frame, token).AsTask().GetAwaiter().GetResult();
+                                writer.WriteAsync(item, token).AsTask().GetAwaiter().GetResult();
                             }
                         }
                     },
-                    ttsTimeout.Token).ConfigureAwait(false);
+                    turnTts.Token).ConfigureAwait(false);
 
-                var tail = assembler.Flush(padWithSilence: true);
-                if (tail is { Length: > 0 })
+                if (generation == Volatile.Read(ref playbackGeneration))
                 {
-                    await writer.WriteAsync(tail, token).ConfigureAwait(false);
-                }
+                    var tail = assembler.Flush(padWithSilence: true);
+                    if (tail is { Length: > 0 })
+                    {
+                        await writer.WriteAsync(new PlaybackFrame(generation, tail), token).ConfigureAwait(false);
+                    }
 
-                await WaitForOutgoingDrainAsync(writer, token).ConfigureAwait(false);
-                _logger.LogInformation("TTS completed.");
+                    await WaitForOutgoingDrainAsync(writer, token).ConfigureAwait(false);
+                    _logger.LogInformation("TTS completed.");
+                }
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
             {
-                _logger.LogError("TTS timed out.");
+                if (generation != Volatile.Read(ref playbackGeneration))
+                {
+                    _logger.LogInformation("TTS stopped because the learner started speaking.");
+                }
+                else
+                {
+                    _logger.LogError("TTS timed out.");
+                }
             }
             catch (Exception ex)
             {
@@ -322,12 +348,50 @@ public sealed class LiveAudioPipeline
             }
             finally
             {
+                if (ReferenceEquals(ttsCts, turnTts))
+                {
+                    ttsCts = null;
+                }
+
                 audio.IsPlaying = false;
             }
         }
 
+        void TryBargeIn(byte[] pcm, ITeamsAudioTransport audio)
+        {
+            if ((DateTime.UtcNow - playingSinceUtc).TotalMilliseconds < 250)
+            {
+                return;
+            }
+
+            if (!HasVoiceEnergy(pcm))
+            {
+                bargeInVoicedFrames = 0;
+                return;
+            }
+
+            bargeInVoicedFrames++;
+            if (bargeInVoicedFrames < 8)
+            {
+                return;
+            }
+
+            bargeInVoicedFrames = 0;
+            Interlocked.Increment(ref playbackGeneration);
+            audio.IsPlaying = false;
+            try
+            {
+                ttsCts?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            _logger.LogInformation("Learner talked over the coach; stopping TTS so listening can continue.");
+        }
+
         async Task PumpOutgoingAsync(
-            ChannelReader<byte[]> reader,
+            ChannelReader<PlaybackFrame> reader,
             ITeamsAudioTransport audio,
             CancellationToken token)
         {
@@ -353,12 +417,17 @@ public sealed class LiveAudioPipeline
                 using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(frameMs));
                 while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
                 {
-                    if (!reader.TryRead(out var frame))
+                    if (!reader.TryRead(out var item))
                     {
                         continue;
                     }
 
-                    if (!audio.TrySendFrame(frame, timestamp))
+                    if (item.Generation != Volatile.Read(ref playbackGeneration))
+                    {
+                        continue;
+                    }
+
+                    if (!audio.TrySendFrame(item.Pcm, timestamp))
                     {
                         _logger.LogWarning("Could not send an audio frame to Teams (socket disconnected or invalid format).");
                         continue;
@@ -403,7 +472,25 @@ public sealed class LiveAudioPipeline
         return trimmed.Any(char.IsLetterOrDigit);
     }
 
-    private static async Task WaitForOutgoingDrainAsync(ChannelWriter<byte[]> writer, CancellationToken token)
+    internal static bool HasVoiceEnergy(byte[] pcm, double rmsThreshold = 1400)
+    {
+        if (pcm.Length < 4 || pcm.Length % 2 != 0)
+        {
+            return false;
+        }
+
+        var samples = pcm.Length / 2;
+        double sumSquares = 0;
+        for (var i = 0; i < samples; i++)
+        {
+            var sample = BitConverter.ToInt16(pcm, i * 2);
+            sumSquares += sample * (double)sample;
+        }
+
+        return Math.Sqrt(sumSquares / samples) >= rmsThreshold;
+    }
+
+    private static async Task WaitForOutgoingDrainAsync(ChannelWriter<PlaybackFrame> writer, CancellationToken token)
     {
         // ChannelWriter has no Count. Brief pause so the send pump can drain recently queued frames.
         await Task.Delay(40, token).ConfigureAwait(false);
@@ -420,4 +507,6 @@ public sealed class LiveAudioPipeline
         {
         }
     }
+
+    private readonly record struct PlaybackFrame(int Generation, byte[] Pcm);
 }

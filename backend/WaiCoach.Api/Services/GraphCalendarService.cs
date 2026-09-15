@@ -596,19 +596,37 @@ public class GraphCalendarService : IGraphCalendarService
     public async Task StartCallRecordingAsync(
         string callId,
         string clientContext,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? playMediaUri = null)
     {
         var token = await RequireTokenAsync(cancellationToken);
         var payload = new Dictionary<string, object?>
         {
             ["clientContext"] = clientContext,
-            ["bargeInAllowed"] = false,
+            ["bargeInAllowed"] = true,
             ["maxRecordDurationInSeconds"] = Math.Clamp(_options.MaxTurnSeconds, 1, 60),
             ["initialSilenceTimeoutInSeconds"] = Math.Clamp(_options.StartSilenceSeconds, 1, 30),
             ["maxSilenceTimeoutInSeconds"] = Math.Clamp(_options.EndSilenceSeconds, 1, 10),
             ["playBeep"] = false,
             ["stopTones"] = new[] { "#" }
         };
+
+        if (!string.IsNullOrWhiteSpace(playMediaUri))
+        {
+            payload["prompts"] = new object[]
+            {
+                new Dictionary<string, object?>
+                {
+                    ["@odata.type"] = "#microsoft.graph.mediaPrompt",
+                    ["mediaInfo"] = new Dictionary<string, object?>
+                    {
+                        ["@odata.type"] = "#microsoft.graph.mediaInfo",
+                        ["uri"] = playMediaUri,
+                        ["resourceId"] = Guid.NewGuid().ToString("N")
+                    }
+                }
+            };
+        }
 
         await SendGraphAsync(
             token,

@@ -11,4 +11,10 @@ public class AzureSpeechOptions
     public string Region { get; set; } = "eastus";
     public string Language { get; set; } = "en-US";
     public string VoiceName { get; set; } = "en-US-JennyNeural";
+
+    /// <summary>
+    /// Silence after the learner pauses before a live utterance is finalized.
+    /// Lower is a faster reply. Azure allows 100–5000 ms.
+    /// </summary>
+    public int SegmentationSilenceTimeoutMs { get; set; } = 400;
 }

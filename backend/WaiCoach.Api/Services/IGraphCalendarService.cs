@@ -56,7 +56,8 @@ public interface IGraphCalendarService
     Task StartCallRecordingAsync(
         string callId,
         string clientContext,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        string? playMediaUri = null);
 
     Task HangUpCallAsync(string callId, CancellationToken cancellationToken = default);
 
