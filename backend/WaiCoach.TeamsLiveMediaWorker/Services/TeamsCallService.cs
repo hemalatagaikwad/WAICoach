@@ -304,7 +304,10 @@ public sealed class TeamsCallService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Hang-up failed for call {CallId}.", call.Id);
+            _logger.LogInformation(
+                "Hang-up skipped for call {CallId}; Graph already ended it ({Message}).",
+                call.Id,
+                ex.Message);
         }
         finally
         {
