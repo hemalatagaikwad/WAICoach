@@ -67,3 +67,15 @@ public sealed class LiveMediaJoinPollTests
         Assert.Null(LiveMediaWorkerNotifier.InterpretJoinPoll(status, MeetingId));
     }
 }
+
+public sealed class MeetingVoiceCallMarkerTests
+{
+    [Fact]
+    public void LiveWorkerMarker_IsRecognized()
+    {
+        Assert.True(MeetingVoiceCallService.IsLiveWorkerJoinMarker("live-worker"));
+        Assert.True(MeetingVoiceCallService.IsLiveWorkerJoinMarker("LIVE-WORKER"));
+        Assert.False(MeetingVoiceCallService.IsLiveWorkerJoinMarker(Guid.NewGuid().ToString("D")));
+        Assert.False(MeetingVoiceCallService.IsLiveWorkerJoinMarker(null));
+    }
+}

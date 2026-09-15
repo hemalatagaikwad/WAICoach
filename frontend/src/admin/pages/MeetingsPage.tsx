@@ -24,7 +24,7 @@ import {
 } from '@mui/material'
 import { useNavigate } from 'react-router-dom'
 import { getApiErrorMessage } from '../../api/client'
-import { copyText, joinLiveStatusMessage, meetingCanViewFeedback, resolveMeetingJoinUrl, resolveNativeTeamsJoinUrl, toTeamsDesktopJoinUrl } from '../../utils/appRoutes'
+import { copyText, isLiveWorkerJoin, joinLiveStatusMessage, meetingCanViewFeedback, resolveMeetingJoinUrl, resolveNativeTeamsJoinUrl, toTeamsDesktopJoinUrl } from '../../utils/appRoutes'
 import {
   createMeetingSchedule,
   getAdminParticipants,
@@ -159,10 +159,12 @@ export default function MeetingsPage() {
     try {
       const updated = await joinMeetingLive(id)
       await load()
-      const teamsUrl = resolveNativeTeamsJoinUrl(updated) ?? resolveMeetingJoinUrl(updated)
-      if (teamsUrl) {
-        await new Promise((resolve) => window.setTimeout(resolve, 2500))
-        window.open(toTeamsDesktopJoinUrl(teamsUrl), '_blank', 'noopener,noreferrer')
+      if (isLiveWorkerJoin(updated)) {
+        const teamsUrl = resolveNativeTeamsJoinUrl(updated) ?? resolveMeetingJoinUrl(updated)
+        if (teamsUrl) {
+          await new Promise((resolve) => window.setTimeout(resolve, 2500))
+          window.open(toTeamsDesktopJoinUrl(teamsUrl), '_blank', 'noopener,noreferrer')
+        }
       }
       showToast(joinLiveStatusMessage(updated), 'success')
     } catch (err) {

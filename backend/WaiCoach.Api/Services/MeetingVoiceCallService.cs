@@ -66,6 +66,11 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
 
     public bool IsEnabled => _graphOptions.Enabled && !string.IsNullOrWhiteSpace(_graphOptions.ClientId);
 
+    public bool IsTwoWayPeerCall(string? callId)
+        => !string.IsNullOrWhiteSpace(callId)
+            && !IsLiveWorkerJoinMarker(callId)
+            && _twoWayCalls.ContainsKey(callId);
+
     public async Task<MeetingSchedule> ConnectAsync(
         Guid meetingId,
         bool force = false,
@@ -470,18 +475,18 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             if (_runtimes.TryGetValue(id, out var runtime) && runtime.TwoWayAudio == 1)
             {
                 _logger.LogInformation(
-                    "Skipping calendar auto-join for meeting {MeetingId}; Call learner is already in progress.",
+                    "Skipping calendar auto-call for meeting {MeetingId}; a one-to-one coach call is already in progress.",
                     id);
                 continue;
             }
 
             try
             {
-                await ConnectAsync(id, force: false, cancellationToken);
+                await CallLearnerAsync(id, cancellationToken);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Automatic AI call failed for meeting {MeetingId}", id);
+                _logger.LogWarning(ex, "Automatic one-to-one coach call failed for meeting {MeetingId}", id);
             }
         }
     }

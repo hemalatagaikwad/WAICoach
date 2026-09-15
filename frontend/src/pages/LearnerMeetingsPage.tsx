@@ -17,7 +17,7 @@ import {
 import { Link as RouterLink, useNavigate } from 'react-router-dom'
 import { getApiErrorMessage } from '../api/client'
 import { completeMeeting, getMyMeetings, joinMeetingLive } from '../api/waiCoachApi'
-import { meetingCanViewFeedback, meetingJoinPath, resolveMeetingJoinUrl, resolveNativeTeamsJoinUrl, toTeamsDesktopJoinUrl } from '../utils/appRoutes'
+import { isLiveWorkerJoin, joinLiveStatusMessage, meetingCanViewFeedback, meetingJoinPath, resolveMeetingJoinUrl, resolveNativeTeamsJoinUrl, toTeamsDesktopJoinUrl } from '../utils/appRoutes'
 import type { MeetingSchedule } from '../types'
 
 export default function LearnerMeetingsPage() {
@@ -25,11 +25,13 @@ export default function LearnerMeetingsPage() {
   const [items, setItems] = useState<MeetingSchedule[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [hint, setHint] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
     setError(null)
+    setHint(null)
     try {
       setItems(await getMyMeetings())
     } catch (err) {
@@ -46,14 +48,18 @@ export default function LearnerMeetingsPage() {
 
   async function handleJoinLive(id: string) {
     setBusyId(id)
+    setHint(null)
     try {
       const updated = await joinMeetingLive(id)
       await load()
-      const teamsUrl = resolveNativeTeamsJoinUrl(updated) ?? resolveMeetingJoinUrl(updated)
-      if (teamsUrl) {
-        await new Promise((resolve) => window.setTimeout(resolve, 2500))
-        window.open(toTeamsDesktopJoinUrl(teamsUrl), '_blank', 'noopener,noreferrer')
+      if (isLiveWorkerJoin(updated)) {
+        const teamsUrl = resolveNativeTeamsJoinUrl(updated) ?? resolveMeetingJoinUrl(updated)
+        if (teamsUrl) {
+          await new Promise((resolve) => window.setTimeout(resolve, 2500))
+          window.open(toTeamsDesktopJoinUrl(teamsUrl), '_blank', 'noopener,noreferrer')
+        }
       }
+      setHint(joinLiveStatusMessage(updated))
     } catch (err) {
       setError(getApiErrorMessage(err, 'Unable to start live join.'))
     } finally {
@@ -83,11 +89,12 @@ export default function LearnerMeetingsPage() {
           My meetings
         </Typography>
         <Typography color="text.secondary">
-          Join opens the Teams meeting. Answer the incoming WAI Coach call to speak with the AI.
+          Join opens a page where you can talk one-to-one with the AI. Answer the incoming WAI Coach call in Teams.
         </Typography>
       </Box>
 
       {error ? <Alert severity="error">{error}</Alert> : null}
+      {hint ? <Alert severity="info">{hint}</Alert> : null}
 
       <Paper elevation={0} sx={{ p: 2, border: '1px solid', borderColor: 'divider' }}>
         {loading ? (

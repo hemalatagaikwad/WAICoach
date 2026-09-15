@@ -7,6 +7,9 @@ public interface IMeetingVoiceCallService
 {
     bool IsEnabled { get; }
 
+    /// <summary>True when this Graph call id is an in-progress 1:1 learner call that can listen.</summary>
+    bool IsTwoWayPeerCall(string? callId);
+
     Task<MeetingSchedule> ConnectAsync(
         Guid meetingId,
         bool force = false,

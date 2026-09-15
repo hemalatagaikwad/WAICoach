@@ -27,8 +27,8 @@ public class AzureCommunicationOptions
     public int JoinWindowMinutes { get; set; } = 90;
 
     /// <summary>
-    /// When true, the existing Add AI join runs automatically around ScheduledAt so calendar Join
-    /// can see the coach without using the frontend. Does not start Call learner.
+    /// When true, WAI Coach rings the learner as a 1:1 Teams call around ScheduledAt so they
+    /// can talk back and forth without using the frontend.
     /// </summary>
     public bool AutoJoinCalendarMeetings { get; set; } = true;
 

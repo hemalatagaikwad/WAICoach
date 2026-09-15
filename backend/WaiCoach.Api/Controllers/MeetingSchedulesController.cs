@@ -64,7 +64,7 @@ public class MeetingSchedulesController : ControllerBase
             .OrderByDescending(x => x.ScheduledAt)
             .ToListAsync(cancellationToken);
 
-        return Ok(meetings.Select(m => MeetingScheduleMapper.ToDto(m, _appOptions)).ToList());
+        return Ok(meetings.Select(ToDto).ToList());
     }
 
     [HttpGet("active")]
@@ -86,7 +86,7 @@ public class MeetingSchedulesController : ControllerBase
             return NotFound(new { message = "No active meeting was found." });
         }
 
-        return Ok(MeetingScheduleMapper.ToDto(meeting, _appOptions));
+        return Ok(ToDto(meeting));
     }
 
     [HttpPost]
@@ -166,7 +166,7 @@ public class MeetingSchedulesController : ControllerBase
         await _db.SaveChangesAsync(cancellationToken);
 
         var loaded = await LoadMeetingAsync(meeting.Id, cancellationToken);
-        return CreatedAtAction(nameof(GetById), new { id = meeting.Id }, MeetingScheduleMapper.ToDto(loaded!, _appOptions));
+        return CreatedAtAction(nameof(GetById), new { id = meeting.Id }, ToDto(loaded!));
     }
 
     [HttpGet("{id:guid}")]
@@ -178,7 +178,7 @@ public class MeetingSchedulesController : ControllerBase
             return NotFound(new { message = "Meeting not found." });
         }
 
-        return Ok(MeetingScheduleMapper.ToDto(meeting, _appOptions));
+        return Ok(ToDto(meeting));
     }
 
     /// <summary>
@@ -208,7 +208,7 @@ public class MeetingSchedulesController : ControllerBase
 
         if (string.Equals(meeting.Status, "Completed", StringComparison.OrdinalIgnoreCase))
         {
-            return Ok(MeetingScheduleMapper.ToDto(meeting, _appOptions));
+            return Ok(ToDto(meeting));
         }
 
         try
@@ -223,7 +223,7 @@ public class MeetingSchedulesController : ControllerBase
 
         await _db.SaveChangesAsync(cancellationToken);
         var updated = await LoadMeetingAsync(meeting.Id, cancellationToken);
-        return Ok(MeetingScheduleMapper.ToDto(updated!, _appOptions));
+        return Ok(ToDto(updated!));
     }
 
     [HttpPost("{id:guid}/start")]
@@ -251,7 +251,7 @@ public class MeetingSchedulesController : ControllerBase
 
         await _db.SaveChangesAsync(cancellationToken);
         var updated = await LoadMeetingAsync(meeting.Id, cancellationToken);
-        return Ok(MeetingScheduleMapper.ToDto(updated!, _appOptions));
+        return Ok(ToDto(updated!));
     }
 
     [HttpPost("{id:guid}/complete")]
@@ -317,7 +317,7 @@ public class MeetingSchedulesController : ControllerBase
         }
 
         var updated = await LoadMeetingAsync(meeting.Id, cancellationToken);
-        return Ok(MeetingScheduleMapper.ToDto(updated!, _appOptions));
+        return Ok(ToDto(updated!));
     }
 
     /// <summary>
@@ -331,7 +331,7 @@ public class MeetingSchedulesController : ControllerBase
         try
         {
             var meeting = await _voiceCallService.ConnectAsync(id, force: true, cancellationToken);
-            return Ok(MeetingScheduleMapper.ToDto(meeting, _appOptions));
+            return Ok(ToDto(meeting));
         }
         catch (KeyNotFoundException)
         {
@@ -355,7 +355,7 @@ public class MeetingSchedulesController : ControllerBase
         try
         {
             var meeting = await _voiceCallService.CallLearnerAsync(id, cancellationToken);
-            return Ok(MeetingScheduleMapper.ToDto(meeting, _appOptions));
+            return Ok(ToDto(meeting));
         }
         catch (KeyNotFoundException)
         {
@@ -368,8 +368,9 @@ public class MeetingSchedulesController : ControllerBase
     }
 
     /// <summary>
-    /// Starts the coaching session and has the VM worker join with live meeting audio
-    /// so the coach can hear and reply. Falls back to speak-only Add AI if live audio does not attach.
+    /// Starts the coaching session and tries live meeting audio so the coach can hear and reply.
+    /// If live audio does not attach, rings the learner as a one-to-one Teams call instead of
+    /// falling back to a speak-only meeting join.
     /// </summary>
     [HttpPost("{id:guid}/join-live")]
     public async Task<ActionResult<MeetingScheduleDto>> JoinLive(
@@ -388,12 +389,13 @@ public class MeetingSchedulesController : ControllerBase
 
         if (string.Equals(meeting.Status, "Completed", StringComparison.OrdinalIgnoreCase))
         {
-            return Ok(MeetingScheduleMapper.ToDto(meeting, _appOptions));
+            return Ok(ToDto(meeting));
         }
 
         try
         {
             await EnsureCoachingSessionAsync(meeting, cancellationToken);
+            await _db.SaveChangesAsync(cancellationToken);
         }
         catch (ClaudeApiException ex)
         {
@@ -433,14 +435,17 @@ public class MeetingSchedulesController : ControllerBase
         {
             try
             {
-                await _voiceCallService.ConnectAsync(id, force: true, cancellationToken);
+                _logger.LogInformation(
+                    "Live meeting audio did not attach for {MeetingId}; starting a one-to-one coach call so the learner can talk and get replies.",
+                    id);
+                await _voiceCallService.CallLearnerAsync(id, cancellationToken);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Add AI join failed during Join live {MeetingId}.", id);
+                _logger.LogWarning(ex, "One-to-one coach call failed during Join live {MeetingId}.", id);
                 return StatusCode(StatusCodes.Status503ServiceUnavailable, new
                 {
-                    message = "WAI Coach could not join the Teams meeting. Check Graph calling and lobby settings."
+                    message = "WAI Coach could not start a two-way call. Check Graph calling and the learner's Microsoft 365 email."
                 });
             }
         }
@@ -451,7 +456,7 @@ public class MeetingSchedulesController : ControllerBase
         await _db.SaveChangesAsync(cancellationToken);
 
         var updated = await LoadMeetingAsync(meeting.Id, cancellationToken);
-        return Ok(MeetingScheduleMapper.ToDto(updated!, _appOptions));
+        return Ok(ToDto(updated!));
     }
 
     private async Task EnsureCoachingSessionAsync(MeetingSchedule meeting, CancellationToken cancellationToken)
@@ -485,6 +490,13 @@ public class MeetingSchedulesController : ControllerBase
         meeting.SessionId = session.Id;
         meeting.Status = "InProgress";
         meeting.UpdatedAt = DateTime.UtcNow;
+    }
+
+    private MeetingScheduleDto ToDto(MeetingSchedule meeting)
+    {
+        var dto = MeetingScheduleMapper.ToDto(meeting, _appOptions);
+        dto.TwoWayPeerCall = _voiceCallService.IsTwoWayPeerCall(meeting.AcsCallConnectionId);
+        return dto;
     }
 
     private async Task<MeetingSchedule?> LoadMeetingAsync(Guid id, CancellationToken cancellationToken)

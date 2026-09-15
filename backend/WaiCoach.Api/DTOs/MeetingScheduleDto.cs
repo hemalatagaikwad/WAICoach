@@ -18,6 +18,8 @@ public class MeetingScheduleDto
     public string? AppJoinUrl { get; set; }
     public string? OnlineMeetingId { get; set; }
     public string? AcsCallConnectionId { get; set; }
+    /// <summary>True when the coach placed a 1:1 Teams call that can hear the learner and reply.</summary>
+    public bool TwoWayPeerCall { get; set; }
     public bool HasTeamsMeeting { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }

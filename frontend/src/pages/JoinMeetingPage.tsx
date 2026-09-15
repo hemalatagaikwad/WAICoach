@@ -12,7 +12,7 @@ import {
 import { ChatBubbleOutline, Groups, MicNone, PhoneInTalk } from '@mui/icons-material'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { getApiErrorMessage } from '../api/client'
-import { callMeetingLearner, connectMeetingAi, getMeeting, joinMeeting, joinMeetingLive } from '../api/waiCoachApi'
+import { callMeetingLearner, getMeeting, joinMeeting, joinMeetingLive } from '../api/waiCoachApi'
 import { setCurrentUserId } from '../currentUser'
 import {
   feedbackPath,
@@ -21,6 +21,7 @@ import {
   resolveNativeTeamsJoinUrl,
   teamsBotJoinChatUrl,
   joinLiveStatusMessage,
+  isLiveWorkerJoin,
   toTeamsDesktopJoinUrl,
   textPracticePath,
   voicePracticePath,
@@ -41,7 +42,6 @@ export default function JoinMeetingPage() {
   const [meeting, setMeeting] = useState<MeetingSchedule | null>(null)
   const [loading, setLoading] = useState(true)
   const [joining, setJoining] = useState<JoinMode | null>(null)
-  const [calling, setCalling] = useState(false)
   const [ringing, setRinging] = useState(false)
   const [liveJoining, setLiveJoining] = useState(false)
   const [callHint, setCallHint] = useState<string | null>(null)
@@ -83,37 +83,6 @@ export default function JoinMeetingPage() {
       })
   }, [meeting, inTeams])
 
-  async function startTeamsCall() {
-    if (!meeting || calling) return
-    setCalling(true)
-    setError(null)
-    setCallHint(null)
-    try {
-      setCurrentUserId(meeting.userId)
-      const updated = await joinMeeting(meeting.id, meeting.userId)
-      setMeeting(updated)
-      try {
-        await connectMeetingAi(updated.id)
-        setCallHint('WAI Coach is joining this same Teams meeting. Admit it from the lobby if asked.')
-      } catch (err) {
-        setCallHint(
-          getApiErrorMessage(
-            err,
-            'Teams meeting is ready. The AI could not join yet — check Graph calling setup.',
-          ),
-        )
-      }
-      const teamsUrl = resolveNativeTeamsJoinUrl(updated)
-      if (teamsUrl) {
-        window.open(teamsUrl, '_blank', 'noopener,noreferrer')
-      }
-    } catch (err) {
-      setError(getApiErrorMessage(err, 'Unable to start the Teams meeting.'))
-    } finally {
-      setCalling(false)
-    }
-  }
-
   async function startTwoWayCall() {
     if (!meeting || ringing) return
     setRinging(true)
@@ -142,10 +111,12 @@ export default function JoinMeetingPage() {
       const updated = await joinMeetingLive(meeting.id)
       setMeeting(updated)
       setCallHint(joinLiveStatusMessage(updated))
-      const teamsUrl = resolveNativeTeamsJoinUrl(updated)
-      if (teamsUrl) {
-        await new Promise((resolve) => window.setTimeout(resolve, 2500))
-        window.open(toTeamsDesktopJoinUrl(teamsUrl), '_blank', 'noopener,noreferrer')
+      if (isLiveWorkerJoin(updated)) {
+        const teamsUrl = resolveNativeTeamsJoinUrl(updated)
+        if (teamsUrl) {
+          await new Promise((resolve) => window.setTimeout(resolve, 2500))
+          window.open(toTeamsDesktopJoinUrl(teamsUrl), '_blank', 'noopener,noreferrer')
+        }
       }
     } catch (err) {
       setError(getApiErrorMessage(err, 'Unable to start live join.'))
@@ -219,8 +190,8 @@ export default function JoinMeetingPage() {
           Join coaching meeting
         </Typography>
         <Typography color="text.secondary">
-          For a spoken back-and-forth, let WAI Coach call you in Teams. Join live puts the coach in the
-          same calendar meeting. Unmute there and speak — it is not a phone ring.
+          For a spoken back-and-forth, let WAI Coach call you in Teams. Answer that incoming
+          one-to-one call — the coach can hear you and will reply out loud.
         </Typography>
       </Box>
 
@@ -262,7 +233,7 @@ export default function JoinMeetingPage() {
             title="Talk to WAI Coach"
             description="WAI Coach rings you in Teams as a one-to-one call. Speak normally — the coach hears you and answers out loud."
             icon={<PhoneInTalk />}
-            disabled={ringing || calling || liveJoining || joining !== null}
+            disabled={ringing || liveJoining || joining !== null}
             loading={ringing}
             primary
             onClick={() => void startTwoWayCall()}
@@ -270,26 +241,18 @@ export default function JoinMeetingPage() {
           {callHint ? <Alert severity="info">{callHint}</Alert> : null}
           <ModeCard
             title="Join live in Teams meeting"
-            description="Puts WAI Coach in the scheduled Teams meeting. Unmute yourself and speak there."
+            description="Tries to put WAI Coach in the scheduled Teams meeting with live audio. If that is not available, the coach calls you one-to-one instead so you still get replies."
             icon={<Groups />}
-            disabled={liveJoining || calling || ringing || joining !== null}
+            disabled={liveJoining || ringing || joining !== null}
             loading={liveJoining}
             onClick={() => void startLiveMeeting()}
           />
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
             <ModeCard
-              title="Join Teams meeting"
-              description="Opens the scheduled Teams meeting. The coach joins it too, but there it can only speak, not listen."
-              icon={<MicNone />}
-              disabled={calling || ringing || liveJoining || joining !== null}
-              loading={calling}
-              onClick={() => void startTeamsCall()}
-            />
-            <ModeCard
               title="Chat with AI"
               description="Optional: continue in the Teams chat tab instead of a live call."
               icon={<ChatBubbleOutline />}
-              disabled={joining !== null || calling || ringing || liveJoining}
+              disabled={joining !== null || ringing || liveJoining}
               loading={joining === 'text'}
               onClick={() => void startSession('text')}
             />
@@ -297,7 +260,7 @@ export default function JoinMeetingPage() {
               title="Practice with microphone"
               description="Optional web microphone page instead of a Teams call."
               icon={<MicNone />}
-              disabled={joining !== null || calling || ringing || liveJoining}
+              disabled={joining !== null || ringing || liveJoining}
               loading={joining === 'voice'}
               onClick={() => void startSession('voice')}
             />

@@ -74,6 +74,7 @@ export interface MeetingSchedule {
   appJoinUrl?: string | null
   onlineMeetingId?: string | null
   acsCallConnectionId?: string | null
+  twoWayPeerCall?: boolean
   hasTeamsMeeting?: boolean
   createdAt: string
 }
