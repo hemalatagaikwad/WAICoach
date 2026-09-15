@@ -368,8 +368,8 @@ public class MeetingSchedulesController : ControllerBase
     }
 
     /// <summary>
-    /// Starts or reuses the practice session for a live Teams media join.
-    /// Does not Graph-join (Add AI) and does not start Call learner.
+    /// Starts the coaching session, puts WAI Coach in the Teams meeting roster (Add AI),
+    /// and notifies the VM worker to attach live media when it can.
     /// </summary>
     [HttpPost("{id:guid}/join-live")]
     public async Task<ActionResult<MeetingScheduleDto>> JoinLive(
@@ -407,25 +407,47 @@ public class MeetingSchedulesController : ControllerBase
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Lobby bypass / previous-call cleanup failed for live join {MeetingId}.", id);
+            _logger.LogWarning(ex, "Lobby bypass failed for live join {MeetingId}.", id);
+        }
+
+        await _db.Entry(meeting).ReloadAsync(cancellationToken);
+
+        var coachVisible = false;
+        try
+        {
+            var connected = await _voiceCallService.ConnectAsync(id, force: false, cancellationToken);
+            coachVisible = !string.IsNullOrWhiteSpace(connected.AcsCallConnectionId)
+                && !MeetingVoiceCallService.IsLiveWorkerJoinMarker(connected.AcsCallConnectionId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Add AI join failed during Join live {MeetingId}. The VM worker may still join.",
+                id);
         }
 
         await _db.Entry(meeting).ReloadAsync(cancellationToken);
         meeting.Status = "InProgress";
         meeting.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync(cancellationToken);
+
         var notified = await _liveWorker.NotifyJoinAsync(meeting.Id, cancellationToken);
-        if (!notified)
+        if (!coachVisible && !notified)
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new
             {
-                message = "Join live needs the VM worker on port 5290. The mute Add AI bot cannot hear or speak in the meeting."
+                message = "WAI Coach could not join the Teams meeting. Check Graph calling and the VM worker on port 5290."
             });
         }
 
-        meeting.AcsCallConnectionId = MeetingVoiceCallService.LiveWorkerJoinMarker;
-        meeting.UpdatedAt = DateTime.UtcNow;
-        await _db.SaveChangesAsync(cancellationToken);
+        if (!coachVisible && notified)
+        {
+            meeting.AcsCallConnectionId = MeetingVoiceCallService.LiveWorkerJoinMarker;
+            meeting.UpdatedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+
         var updated = await LoadMeetingAsync(meeting.Id, cancellationToken);
         return Ok(MeetingScheduleMapper.ToDto(updated!, _appOptions));
     }

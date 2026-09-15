@@ -15,6 +15,9 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
 {
     public const string LiveWorkerJoinMarker = "live-worker";
 
+    public static bool IsLiveWorkerJoinMarker(string? callId) =>
+        string.Equals(callId, LiveWorkerJoinMarker, StringComparison.OrdinalIgnoreCase);
+
     private static readonly string[] EndPhrases =
     [
         "end meeting", "end the meeting", "that's all", "thats all",
@@ -84,6 +87,11 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         if (string.Equals(meeting.Status, "Completed", StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException("This meeting is already completed.");
+        }
+
+        if (IsLiveWorkerJoinMarker(meeting.AcsCallConnectionId))
+        {
+            meeting.AcsCallConnectionId = null;
         }
 
         if (!string.IsNullOrWhiteSpace(meeting.AcsCallConnectionId) && !force)
@@ -194,16 +202,10 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             }
         }
 
-        if (!string.Equals(meeting.AcsCallConnectionId, LiveWorkerJoinMarker, StringComparison.OrdinalIgnoreCase)
-            && !string.IsNullOrWhiteSpace(meeting.AcsCallConnectionId))
-        {
-            await DropPreviousCallAsync(db, meeting, cancellationToken);
-        }
-
         meeting.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
         _logger.LogInformation(
-            "Prepared meeting {MeetingId} for live worker join (lobby bypass; mute Add AI call dropped).",
+            "Prepared meeting {MeetingId} for live worker join (lobby bypass). Existing Add AI stay in the roster.",
             meetingId);
     }
 
@@ -441,7 +443,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         var due = await db.MeetingSchedules
             .AsNoTracking()
             .Where(m => m.Status != "Completed"
-                && m.AcsCallConnectionId == null
+                && (m.AcsCallConnectionId == null || m.AcsCallConnectionId == LiveWorkerJoinMarker)
                 && m.JoinUrl != null
                 && (m.JoinUrl.Contains("teams.microsoft.com") || m.JoinUrl.Contains("teams.live.com"))
                 && m.ScheduledAt >= from

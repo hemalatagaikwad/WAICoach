@@ -219,8 +219,8 @@ export default function JoinMeetingPage() {
           Join coaching meeting
         </Typography>
         <Typography color="text.secondary">
-          For a spoken back-and-forth, let WAI Coach call you in Teams. The scheduled meeting option is
-          still there, but in a meeting the coach can only speak.
+          For a spoken back-and-forth, let WAI Coach call you in Teams. Join live puts the coach in the
+          same calendar meeting. Unmute there and speak — it is not a phone ring.
         </Typography>
       </Box>
 
@@ -270,7 +270,7 @@ export default function JoinMeetingPage() {
           {callHint ? <Alert severity="info">{callHint}</Alert> : null}
           <ModeCard
             title="Join live in Teams meeting"
-            description="Join the same calendar Teams meeting. The coach listens and replies in that meeting."
+            description="Puts WAI Coach in the scheduled Teams meeting. Unmute yourself and speak there."
             icon={<Groups />}
             disabled={liveJoining || calling || ringing || joining !== null}
             loading={liveJoining}

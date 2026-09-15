@@ -141,6 +141,16 @@ public sealed class Worker : BackgroundService
                 return;
             }
 
+            try
+            {
+                await _teamsCall.HangUpAsync();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Hang-up of failed live join for meeting {MeetingId} failed.", meetingId);
+            }
+
+            await EnsureCoachVisibleAsync(meetingId, stoppingToken);
             await _conversation.VerifyPersistedAsync(stoppingToken);
             _logger.LogInformation(
                 "Session is ready for meeting {MeetingId}. Live RTP needs EnableLiveTeamsMedia=true on a Windows x64 VM. This meeting was not auto-completed.",
@@ -149,14 +159,45 @@ public sealed class Worker : BackgroundService
         finally
         {
             _teamsCall.CallDisconnected -= OnCallDisconnected;
-            try
+            if (_teamsMedia.HasLiveSocket)
             {
-                await _teamsCall.HangUpAsync();
+                try
+                {
+                    await _teamsCall.HangUpAsync();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "Hang-up after meeting {MeetingId} failed.", meetingId);
+                }
             }
-            catch (Exception ex)
+        }
+    }
+
+    private async Task EnsureCoachVisibleAsync(Guid meetingId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var meeting = await _api.GetMeetingAsync(meetingId, cancellationToken);
+            var callId = meeting?.AcsCallConnectionId;
+            var alreadyInMeeting = !string.IsNullOrWhiteSpace(callId)
+                && !string.Equals(callId, "live-worker", StringComparison.OrdinalIgnoreCase);
+            if (alreadyInMeeting)
             {
-                _logger.LogDebug(ex, "Hang-up after meeting {MeetingId} failed.", meetingId);
+                _logger.LogInformation(
+                    "WAI Coach is already in Teams meeting {MeetingId} as Graph call {CallId}.",
+                    meetingId,
+                    callId);
+                return;
             }
+
+            await _api.ConnectAiAsync(meetingId, cancellationToken);
+            _logger.LogInformation(
+                "Live media did not attach. Add AI joined meeting {MeetingId} so the coach stays in the roster.",
+                meetingId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not Add AI after live join failed for meeting {MeetingId}.", meetingId);
         }
     }
 

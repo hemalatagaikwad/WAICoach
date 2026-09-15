@@ -192,11 +192,26 @@ public sealed class WaiCoachApiClient
         return await response.Content.ReadFromJsonAsync<FeedbackSnapshot>(JsonOptions, cancellationToken);
     }
 
+    public async Task ConnectAiAsync(Guid meetingId, CancellationToken cancellationToken = default)
+    {
+        using var response = await _httpClient.PostAsJsonAsync(
+            $"api/meetings/{meetingId}/connect-ai",
+            new { },
+            JsonOptions,
+            cancellationToken);
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException($"Add AI failed ({(int)response.StatusCode}): {body}");
+        }
+    }
+
     public sealed class MeetingRef
     {
         public Guid Id { get; set; }
         public Guid? SessionId { get; set; }
         public string? JoinUrl { get; set; }
+        public string? AcsCallConnectionId { get; set; }
     }
 
     private sealed class ScenarioRef
