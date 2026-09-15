@@ -56,6 +56,11 @@ public sealed class Worker : BackgroundService
             _options.EnableLiveTeamsMedia,
             _teamsCall.IsLiveMediaConfigured);
 
+        if (!_teamsCall.IsLiveMediaConfigured)
+        {
+            _teamsCall.LogIncompleteLiveMediaConfig();
+        }
+
         if (_teamsCall.IsLiveMediaConfigured)
         {
             try

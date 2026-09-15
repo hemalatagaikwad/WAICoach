@@ -65,6 +65,18 @@ public sealed class TeamsCallService
         && !string.IsNullOrWhiteSpace(_graph.ClientSecret)
         && !string.IsNullOrWhiteSpace(_graph.TenantId);
 
+    public void LogIncompleteLiveMediaConfig()
+    {
+        _logger.LogWarning(
+            "EnableLiveTeamsMedia is true but live media is incomplete. Thumbprint={HasThumb} FQDN={HasFqdn} NotificationUrl={HasNotify} GraphClientId={HasClient} GraphSecret={HasSecret} GraphTenant={HasTenant}. Copy appsettings.Development.local.json into the worker folder on the VM and restart.",
+            !string.IsNullOrWhiteSpace(_media.CertificateThumbprint),
+            !string.IsNullOrWhiteSpace(_media.ServiceFqdn),
+            !string.IsNullOrWhiteSpace(_media.NotificationUrl),
+            !string.IsNullOrWhiteSpace(_graph.ClientId),
+            !string.IsNullOrWhiteSpace(_graph.ClientSecret),
+            !string.IsNullOrWhiteSpace(_graph.TenantId));
+    }
+
     public async Task TryJoinAndAttachAsync(
         Guid? meetingId = null,
         CancellationToken cancellationToken = default)

@@ -18,6 +18,14 @@ LiveMediaConfiguration.ApplyEnvironmentAliases(builder.Configuration);
 
 builder.WebHost.ConfigureKestrel((context, options) =>
 {
+    if (!context.Configuration.GetValue($"{TeamsMediaOptions.SectionName}:EnableLiveTeamsMedia", false))
+    {
+        return;
+    }
+
+    // ConfigureKestrel replaces launchSettings URLs, so HTTP 5290 must be bound here
+    // or Join live notify /health on 5290 never listen.
+    options.Listen(IPAddress.Any, 5290);
     TryListenForGraphCallbacks(context, options);
 });
 
