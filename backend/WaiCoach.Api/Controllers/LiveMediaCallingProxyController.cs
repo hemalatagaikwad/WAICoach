@@ -1,27 +1,33 @@
+using System.Text;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using WaiCoach.Api.Options;
+using WaiCoach.Api.Services;
 
 namespace WaiCoach.Api.Controllers;
 
 /// <summary>
 /// Graph cannot reach the VM on HTTPS 443. It already reaches this API through ngrok,
 /// so calling notifications are forwarded to TeamsLiveMediaWorker on port 5290.
+/// After a live call ends, this API also generates feedback the same way Call learner does.
 /// </summary>
 [ApiController]
 [Route("api/live-media")]
 public sealed class LiveMediaCallingProxyController : ControllerBase
 {
     private readonly IHttpClientFactory _httpFactory;
+    private readonly IMeetingVoiceCallService _voiceCalls;
     private readonly LiveMediaWorkerOptions _options;
     private readonly ILogger<LiveMediaCallingProxyController> _logger;
 
     public LiveMediaCallingProxyController(
         IHttpClientFactory httpFactory,
+        IMeetingVoiceCallService voiceCalls,
         IOptions<LiveMediaWorkerOptions> options,
         ILogger<LiveMediaCallingProxyController> logger)
     {
         _httpFactory = httpFactory;
+        _voiceCalls = voiceCalls;
         _options = options.Value;
         _logger = logger;
     }
@@ -45,9 +51,14 @@ public sealed class LiveMediaCallingProxyController : ControllerBase
         var target = $"{origin}/api/calling{suffix}{Request.QueryString}";
         using var request = new HttpRequestMessage(new HttpMethod(Request.Method), target);
 
+        string? json = null;
         if (!HttpMethods.IsGet(Request.Method) && !HttpMethods.IsHead(Request.Method))
         {
-            request.Content = new StreamContent(Request.Body);
+            using var body = new MemoryStream();
+            await Request.Body.CopyToAsync(body, cancellationToken);
+            var bytes = body.ToArray();
+            json = Encoding.UTF8.GetString(bytes);
+            request.Content = new ByteArrayContent(bytes);
             if (!string.IsNullOrWhiteSpace(Request.ContentType))
             {
                 request.Content.Headers.TryAddWithoutValidation("Content-Type", Request.ContentType);
@@ -108,6 +119,23 @@ public sealed class LiveMediaCallingProxyController : ControllerBase
                 Request.Method,
                 target,
                 (int)response.StatusCode);
+
+            if (!string.IsNullOrWhiteSpace(json) && response.IsSuccessStatusCode)
+            {
+                var payload = json;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await _voiceCalls.TryCompleteLiveJoinsFromCallingAsync(payload, CancellationToken.None);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "Live join feedback after Graph calling notification failed.");
+                    }
+                }, CancellationToken.None);
+            }
+
             return new EmptyResult();
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)

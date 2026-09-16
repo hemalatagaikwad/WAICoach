@@ -382,6 +382,81 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         }
     }
 
+    public async Task TryCompleteLiveJoinsFromCallingAsync(
+        string json,
+        CancellationToken cancellationToken = default)
+    {
+        var snapshot = await _liveWorker.GetSnapshotAsync(cancellationToken);
+        var endedByGraph = GraphCallEndedParser.IsCallEnded(json);
+        var endedByWorker = snapshot is not null
+            && !snapshot.Attached
+            && !snapshot.Established
+            && !snapshot.Joining
+            && GraphCallEndedParser.IsTerminatedState(snapshot.LastCallState);
+
+        if (!endedByGraph && !endedByWorker)
+        {
+            return;
+        }
+
+        var meetingId = snapshot?.LastMeetingId
+            ?? snapshot?.MeetingId
+            ?? Guid.Empty;
+        if (meetingId != Guid.Empty)
+        {
+            await CompleteLiveJoinIfReadyAsync(meetingId, cancellationToken);
+            return;
+        }
+
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<WaiCoachDbContext>();
+        var liveIds = await db.MeetingSchedules
+            .AsNoTracking()
+            .Where(m => m.Status != "Completed"
+                && m.AcsCallConnectionId == LiveWorkerJoinMarker)
+            .Select(m => m.Id)
+            .ToListAsync(cancellationToken);
+
+        foreach (var id in liveIds)
+        {
+            await CompleteLiveJoinIfReadyAsync(id, cancellationToken);
+        }
+    }
+
+    private async Task CompleteLiveJoinIfReadyAsync(Guid meetingId, CancellationToken cancellationToken)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<WaiCoachDbContext>();
+        var meeting = await db.MeetingSchedules
+            .AsNoTracking()
+            .SingleOrDefaultAsync(m => m.Id == meetingId, cancellationToken);
+
+        if (meeting is null
+            || string.Equals(meeting.Status, "Completed", StringComparison.OrdinalIgnoreCase)
+            || !IsLiveWorkerJoinMarker(meeting.AcsCallConnectionId)
+            || meeting.SessionId is null)
+        {
+            return;
+        }
+
+        var hasLearnerUtterance = await db.ConversationMessages.AnyAsync(
+            m => m.SessionId == meeting.SessionId
+                && m.SenderType == "User",
+            cancellationToken);
+        if (!hasLearnerUtterance)
+        {
+            _logger.LogInformation(
+                "Live Graph call ended for meeting {MeetingId} but there are no learner messages yet; leaving the meeting InProgress so Join live can be retried.",
+                meetingId);
+            return;
+        }
+
+        _logger.LogInformation(
+            "Live Graph call ended for meeting {MeetingId}; generating feedback the same way as Call learner.",
+            meetingId);
+        await OnCallDisconnectedAsync(meetingId, LiveWorkerJoinMarker, cancellationToken);
+    }
+
     public async Task SpeakForSessionAsync(
         Guid sessionId,
         string text,
@@ -617,6 +692,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         }
 
         if (!string.IsNullOrWhiteSpace(callId)
+            && !IsLiveWorkerJoinMarker(meeting.AcsCallConnectionId)
             && !string.Equals(meeting.AcsCallConnectionId, callId, StringComparison.Ordinal))
         {
             _logger.LogInformation(

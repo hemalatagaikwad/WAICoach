@@ -14,6 +14,8 @@ public interface ILiveMediaWorkerNotifier
         Guid meetingId,
         TimeSpan timeout,
         CancellationToken cancellationToken = default);
+
+    Task<LiveMediaSnapshot?> GetSnapshotAsync(CancellationToken cancellationToken = default);
 }
 
 public sealed record LiveJoinWaitResult(
@@ -21,6 +23,14 @@ public sealed record LiveJoinWaitResult(
     string? LastCallId = null,
     string? LastCallState = null,
     string? LastTerminateReason = null);
+
+public sealed record LiveMediaSnapshot(
+    bool Attached,
+    bool Established,
+    bool Joining,
+    Guid? MeetingId,
+    Guid? LastMeetingId,
+    string? LastCallState);
 
 public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
 {
@@ -89,6 +99,20 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
     {
         var status = await ReadMediaStatusAsync(cancellationToken);
         return status?.Configured;
+    }
+
+    public async Task<LiveMediaSnapshot?> GetSnapshotAsync(CancellationToken cancellationToken = default)
+    {
+        var status = await ReadMediaStatusAsync(cancellationToken);
+        return status is null
+            ? null
+            : new LiveMediaSnapshot(
+                status.Attached,
+                status.Established,
+                status.Joining,
+                status.MeetingId,
+                status.LastMeetingId,
+                status.LastCallState);
     }
 
     public async Task<LiveJoinWaitResult> WaitUntilMediaAttachedAsync(

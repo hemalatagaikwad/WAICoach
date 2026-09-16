@@ -30,6 +30,14 @@ public interface IMeetingVoiceCallService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Join live Graph hang-up arrives on the calling proxy, not ACS CallDisconnected.
+    /// Generate feedback the same way Call learner does once that live call has ended.
+    /// </summary>
+    Task TryCompleteLiveJoinsFromCallingAsync(
+        string json,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Speaks text into the Teams meeting when the coach has joined the meeting
     /// linked to this practice session.
     /// </summary>
