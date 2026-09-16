@@ -38,4 +38,20 @@ public sealed class TeamsCallJoinTests
     {
         Assert.Equal(hangUp, hadHuman && remainingHumans == 0);
     }
+
+    [Fact]
+    public void CountConfirmedLearners_IgnoresBotsLobbyAndUnknownIdentities()
+    {
+        VideoParticipant[] roster =
+        [
+            new("bot", 1, IsBotOrApplication: true, IsInLobby: false, HasUserIdentity: false),
+            new("lobby", 2, IsBotOrApplication: false, IsInLobby: true, HasUserIdentity: true),
+            new("unknown", null, IsBotOrApplication: false, IsInLobby: false, HasUserIdentity: false),
+            new("learner", 3, IsBotOrApplication: false, IsInLobby: false, HasUserIdentity: true)
+        ];
+
+        Assert.Equal(1, TeamsCallService.CountConfirmedLearners(roster));
+        Assert.False(TeamsCallService.IsConfirmedLearner(roster[2]));
+        Assert.True(TeamsCallService.IsConfirmedLearner(roster[3]));
+    }
 }

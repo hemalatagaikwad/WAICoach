@@ -34,6 +34,8 @@ public sealed class TeamsCallService
     private string? _lastTerminateReason;
     private int _hadHumanParticipant;
     private int _hangingUp;
+    private int _hangUpAfterEmpty;
+    private int _rosterWatchGeneration;
     private TaskCompletionSource<bool> _joinOutcome = NewJoinOutcomeSource();
 
     public TeamsCallService(
@@ -154,6 +156,8 @@ public sealed class TeamsCallService
             _lastTerminateReason = null;
             _hadHumanParticipant = 0;
             _hangingUp = 0;
+            _hangUpAfterEmpty = 0;
+            Interlocked.Increment(ref _rosterWatchGeneration);
             _joinOutcome = NewJoinOutcomeSource();
         }
     }
@@ -534,8 +538,6 @@ public sealed class TeamsCallService
                     MaybeHangUpWhenLearnerLeft(call);
                 };
             }
-
-            MaybeHangUpWhenLearnerLeft(call);
         }
         catch (Exception ex)
         {
@@ -547,26 +549,24 @@ public sealed class TeamsCallService
     {
         try
         {
-            var humans = 0;
+            var roster = new List<VideoParticipant>();
             foreach (var participant in call.Participants)
             {
-                var info = ToVideoParticipant(participant, _graph.ClientId);
-                if (!info.IsBotOrApplication && !info.IsInLobby)
-                {
-                    humans++;
-                }
+                roster.Add(ToVideoParticipant(participant, _graph.ClientId));
             }
 
-            if (humans > 0)
+            var learners = CountConfirmedLearners(roster);
+            if (learners > 0)
             {
                 Interlocked.Exchange(ref _hadHumanParticipant, 1);
+                Interlocked.Exchange(ref _hangUpAfterEmpty, 0);
                 return;
             }
 
             if (Volatile.Read(ref _hadHumanParticipant) != 1)
             {
                 _logger.LogDebug(
-                    "Teams roster has no learner yet for meeting {MeetingId}; waiting before hang-up.",
+                    "Teams roster has no learner yet for meeting {MeetingId}; keeping the coach in the meeting.",
                     _activeMeetingId);
                 return;
             }
@@ -576,21 +576,76 @@ public sealed class TeamsCallService
                 return;
             }
 
-            if (Interlocked.CompareExchange(ref _hangingUp, 1, 0) != 0)
+            if (Interlocked.CompareExchange(ref _hangUpAfterEmpty, 1, 0) != 0)
             {
                 return;
             }
 
+            var meetingId = _activeMeetingId;
+            var generation = Volatile.Read(ref _rosterWatchGeneration);
             _logger.LogInformation(
-                "Learner left Teams meeting {MeetingId}; hanging up so feedback can be generated.",
-                _activeMeetingId);
-            _ = HangUpAsync();
+                "Learner dropped off the Teams roster for meeting {MeetingId}; waiting before hang-up so a brief Graph flicker does not remove the coach.",
+                meetingId);
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(25)).ConfigureAwait(false);
+                    if (Volatile.Read(ref _rosterWatchGeneration) != generation
+                        || Volatile.Read(ref _hangUpAfterEmpty) != 1
+                        || _activeMeetingId != meetingId)
+                    {
+                        return;
+                    }
+
+                    var stillPresent = 0;
+                    var current = _call;
+                    if (current is not null)
+                    {
+                        var lateRoster = new List<VideoParticipant>();
+                        foreach (var participant in current.Participants)
+                        {
+                            lateRoster.Add(ToVideoParticipant(participant, _graph.ClientId));
+                        }
+
+                        stillPresent = CountConfirmedLearners(lateRoster);
+                    }
+
+                    if (stillPresent > 0)
+                    {
+                        Interlocked.Exchange(ref _hangUpAfterEmpty, 0);
+                        return;
+                    }
+
+                    if (Interlocked.CompareExchange(ref _hangingUp, 1, 0) != 0)
+                    {
+                        return;
+                    }
+
+                    _logger.LogInformation(
+                        "Learner left Teams meeting {MeetingId}; hanging up so feedback can be generated.",
+                        meetingId);
+                    await HangUpAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "Delayed hang-up after an empty roster failed.");
+                }
+            });
         }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Could not inspect the roster after a participant change.");
         }
     }
+
+    internal static int CountConfirmedLearners(IEnumerable<VideoParticipant> roster)
+        => roster.Count(IsConfirmedLearner);
+
+    internal static bool IsConfirmedLearner(VideoParticipant participant)
+        => participant.HasUserIdentity
+            && !participant.IsBotOrApplication
+            && !participant.IsInLobby;
 
     private void OnVideoReceiveBecameActive()
     {
@@ -639,7 +694,8 @@ public sealed class TeamsCallService
             id,
             TryGetVideoMediaSourceId(resource),
             isBot,
-            resource?.IsInLobby == true);
+            resource?.IsInLobby == true,
+            identity?.User is not null);
     }
 
     internal static uint? TryGetVideoMediaSourceId(Microsoft.Graph.Models.Participant? resource)

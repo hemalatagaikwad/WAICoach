@@ -4,7 +4,8 @@ public readonly record struct VideoParticipant(
     string Id,
     uint? VideoMediaSourceId,
     bool IsBotOrApplication,
-    bool IsInLobby);
+    bool IsInLobby,
+    bool HasUserIdentity = false);
 
 public enum VideoSubscriptionAction
 {
