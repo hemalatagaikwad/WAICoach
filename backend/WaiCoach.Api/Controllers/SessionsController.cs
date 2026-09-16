@@ -160,6 +160,7 @@ public class SessionsController : ControllerBase
             .Include(s => s.Scenario)
             .Include(s => s.Messages)
             .Include(s => s.Feedback)
+            .Include(s => s.User)
             .FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
 
         if (session is null)
@@ -174,7 +175,11 @@ public class SessionsController : ControllerBase
 
             try
             {
-                await _feedbackNotifier.SendAsync(session.User.Email, feedback, cancellationToken);
+                var email = session.User?.Email;
+                if (!string.IsNullOrWhiteSpace(email))
+                {
+                    await _feedbackNotifier.SendAsync(email, feedback, cancellationToken);
+                }
             }
             catch (Exception ex)
             {

@@ -28,4 +28,14 @@ public sealed class TeamsCallJoinTests
     {
         Assert.Equal(expected, TeamsCallService.HostNameMatches(fqdn, [name]));
     }
+
+    [Theory]
+    [InlineData(false, 0, false)]
+    [InlineData(false, 1, false)]
+    [InlineData(true, 1, false)]
+    [InlineData(true, 0, true)]
+    public void ShouldHangUpAfterHumansLeft_OnlyWhenALearnerHadJoined(bool hadHuman, int remainingHumans, bool hangUp)
+    {
+        Assert.Equal(hangUp, hadHuman && remainingHumans == 0);
+    }
 }

@@ -636,7 +636,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
 
         var session = meeting.PracticeSession;
         WaiCoach.Api.DTOs.FeedbackDto? generatedFeedback = null;
-        if (session is not null && session.Feedback is null && session.Messages.Any(m => m.SenderType == "User"))
+        if (session is not null && session.Feedback is null && PracticeSessionService.HasLearnerUtterance(session.Messages))
         {
             try
             {
@@ -662,7 +662,11 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         {
             try
             {
-                await feedbackNotifier.SendAsync(meeting.User.Email, generatedFeedback, cancellationToken);
+                var email = meeting.User?.Email;
+                if (!string.IsNullOrWhiteSpace(email))
+                {
+                    await feedbackNotifier.SendAsync(email, generatedFeedback, cancellationToken);
+                }
             }
             catch (Exception ex)
             {

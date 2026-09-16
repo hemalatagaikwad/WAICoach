@@ -121,27 +121,58 @@ public sealed class LiveConversationHost : ILiveConversation
         if (_sessionId == Guid.Empty)
         {
             _logger.LogInformation("Phase 10 skipped: no practice session to complete.");
+            await TryCompleteMeetingAsync(cancellationToken);
             return;
         }
 
-        var feedback = await _api.CompleteSessionAsync(_sessionId, cancellationToken);
-        var stored = await _api.GetFeedbackAsync(_sessionId, cancellationToken) ?? feedback;
-
-        _logger.LogInformation(
-            "Phase 10 feedback saved for session {SessionId}: score {Score}, sentiment {Sentiment}. Open /feedback/{FeedbackPath}",
-            stored.SessionId,
-            stored.OverallScore,
-            stored.CustomerSentiment,
-            stored.SessionId);
-
-        foreach (var strength in stored.Strengths.Take(3))
+        try
         {
-            _logger.LogInformation("Phase 10 strength: {Strength}", strength);
+            var feedback = await _api.CompleteSessionAsync(_sessionId, cancellationToken);
+            var stored = await _api.GetFeedbackAsync(_sessionId, cancellationToken) ?? feedback;
+
+            _logger.LogInformation(
+                "Phase 10 feedback saved for session {SessionId}: score {Score}, sentiment {Sentiment}. Open /feedback/{FeedbackPath}",
+                stored.SessionId,
+                stored.OverallScore,
+                stored.CustomerSentiment,
+                stored.SessionId);
+
+            foreach (var strength in stored.Strengths.Take(3))
+            {
+                _logger.LogInformation("Phase 10 strength: {Strength}", strength);
+            }
+
+            foreach (var improvement in stored.Improvements.Take(3))
+            {
+                _logger.LogInformation("Phase 10 improvement: {Improvement}", improvement);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Session complete/feedback failed for {SessionId}. Completing the meeting so the UI does not stay InProgress.",
+                _sessionId);
         }
 
-        foreach (var improvement in stored.Improvements.Take(3))
+        await TryCompleteMeetingAsync(cancellationToken);
+    }
+
+    private async Task TryCompleteMeetingAsync(CancellationToken cancellationToken)
+    {
+        if (_boundMeetingId == Guid.Empty)
         {
-            _logger.LogInformation("Phase 10 improvement: {Improvement}", improvement);
+            return;
+        }
+
+        try
+        {
+            await _api.CompleteMeetingAsync(_boundMeetingId, cancellationToken);
+            _logger.LogInformation("Meeting {MeetingId} marked completed after the live call ended.", _boundMeetingId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not mark meeting {MeetingId} completed.", _boundMeetingId);
         }
     }
 

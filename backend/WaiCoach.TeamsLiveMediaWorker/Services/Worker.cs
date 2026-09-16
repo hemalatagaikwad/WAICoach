@@ -206,6 +206,7 @@ public sealed class Worker : BackgroundService
 
         try
         {
+            await Task.Delay(TimeSpan.FromSeconds(3), CancellationToken.None).ConfigureAwait(false);
             using var finish = new CancellationTokenSource(TimeSpan.FromSeconds(120));
             await _conversation.VerifyPersistedAsync(finish.Token);
             if (complete)

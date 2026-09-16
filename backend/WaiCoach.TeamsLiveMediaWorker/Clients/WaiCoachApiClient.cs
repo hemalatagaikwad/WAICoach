@@ -176,6 +176,19 @@ public sealed class WaiCoachApiClient
             ?? throw new InvalidOperationException("Complete session returned an empty body.");
     }
 
+    public async Task CompleteMeetingAsync(Guid meetingId, CancellationToken cancellationToken = default)
+    {
+        using var response = await _httpClient.PostAsync(
+            $"api/meetings/{meetingId}/complete",
+            content: null,
+            cancellationToken);
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException($"Complete meeting failed ({(int)response.StatusCode}): {body}");
+        }
+    }
+
     public async Task<FeedbackSnapshot?> GetFeedbackAsync(
         Guid sessionId,
         CancellationToken cancellationToken = default)

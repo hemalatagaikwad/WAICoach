@@ -279,7 +279,15 @@ public class MeetingSchedulesController : ControllerBase
             .SingleOrDefaultAsync(x => x.Id == meeting.SessionId, cancellationToken);
 
         FeedbackDto? generatedFeedback = null;
-        if (session is not null && session.Feedback is null && session.Messages.Any(m => m.SenderType == "User"))
+        var hasLearnerUtterance = session is not null
+            && PracticeSessionService.HasLearnerUtterance(
+                session.Messages.Count > 0
+                    ? session.Messages
+                    : await _db.ConversationMessages
+                        .Where(m => m.SessionId == session.Id)
+                        .ToListAsync(cancellationToken));
+
+        if (session is not null && session.Feedback is null && hasLearnerUtterance)
         {
             try
             {
@@ -293,6 +301,10 @@ public class MeetingSchedulesController : ControllerBase
         }
         else if (session is not null && session.Feedback is null)
         {
+            _logger.LogWarning(
+                "Completing meeting {MeetingId} without feedback because session {SessionId} has no learner messages.",
+                id,
+                session.Id);
             session.Status = "Completed";
             session.EndedAt = DateTime.UtcNow;
         }
@@ -305,7 +317,11 @@ public class MeetingSchedulesController : ControllerBase
         {
             try
             {
-                await _feedbackNotifier.SendAsync(meeting.User.Email, generatedFeedback, cancellationToken);
+                var email = meeting.User?.Email;
+                if (!string.IsNullOrWhiteSpace(email))
+                {
+                    await _feedbackNotifier.SendAsync(email, generatedFeedback, cancellationToken);
+                }
             }
             catch (Exception ex)
             {

@@ -12,7 +12,7 @@ import {
 import { ChatBubbleOutline, Groups, MicNone, PhoneInTalk } from '@mui/icons-material'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { getApiErrorMessage } from '../api/client'
-import { callMeetingLearner, getMeeting, joinMeeting, joinMeetingLive } from '../api/waiCoachApi'
+import { callMeetingLearner, completeMeeting, getMeeting, joinMeeting, joinMeetingLive } from '../api/waiCoachApi'
 import { setCurrentUserId } from '../currentUser'
 import {
   feedbackPath,
@@ -44,6 +44,8 @@ export default function JoinMeetingPage() {
   const [joining, setJoining] = useState<JoinMode | null>(null)
   const [ringing, setRinging] = useState(false)
   const [liveJoining, setLiveJoining] = useState(false)
+  const [liveWaiting, setLiveWaiting] = useState(false)
+  const [ending, setEnding] = useState(false)
   const [callHint, setCallHint] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -112,6 +114,7 @@ export default function JoinMeetingPage() {
       setMeeting(updated)
       setCallHint(joinLiveStatusMessage(updated))
       if (isLiveWorkerJoin(updated)) {
+        setLiveWaiting(true)
         const teamsUrl = resolveNativeTeamsJoinUrl(updated)
         if (teamsUrl) {
           await new Promise((resolve) => window.setTimeout(resolve, 2500))
@@ -168,6 +171,50 @@ export default function JoinMeetingPage() {
     // startSession is stable enough for this one-shot auto-join
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [meeting, searchParams])
+
+  useEffect(() => {
+    if (!meeting || !liveWaiting || meeting.status === 'Completed') return
+    let active = true
+    const timer = window.setInterval(async () => {
+      try {
+        const data = await getMeeting(meeting.id)
+        if (!active) return
+        setMeeting(data)
+        if (data.status === 'Completed' && data.sessionId && data.hasFeedback) {
+          setLiveWaiting(false)
+          navigate(feedbackPath(data.sessionId, inTeams))
+        } else if (data.status === 'Completed') {
+          setLiveWaiting(false)
+        }
+      } catch {
+        // Keep waiting until the worker completes the live meeting.
+      }
+    }, 3000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [meeting, liveWaiting, inTeams, navigate])
+
+  async function endLiveAndGetFeedback() {
+    if (!meeting || ending) return
+    setEnding(true)
+    setError(null)
+    try {
+      const updated = await completeMeeting(meeting.id)
+      setMeeting(updated)
+      setLiveWaiting(false)
+      if (updated.sessionId && updated.hasFeedback) {
+        navigate(feedbackPath(updated.sessionId, inTeams))
+      } else if (updated.sessionId) {
+        setError('The meeting ended, but feedback needs at least one spoken learner turn.')
+      }
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Unable to complete meeting.'))
+    } finally {
+      setEnding(false)
+    }
+  }
 
   if (loading) {
     return (
@@ -239,6 +286,23 @@ export default function JoinMeetingPage() {
             onClick={() => void startTwoWayCall()}
           />
           {callHint ? <Alert severity="info">{callHint}</Alert> : null}
+          {(liveWaiting || isLiveWorkerJoin(meeting)) && (
+            <Paper sx={{ p: 2 }}>
+              <Stack spacing={1.5} alignItems="flex-start">
+                <Typography color="text.secondary" variant="body2">
+                  Leave the Teams meeting when you are done. Feedback is generated automatically,
+                  or click End &amp; get feedback.
+                </Typography>
+                <Button
+                  variant="contained"
+                  disabled={ending}
+                  onClick={() => void endLiveAndGetFeedback()}
+                >
+                  {ending ? 'Ending…' : 'End & get feedback'}
+                </Button>
+              </Stack>
+            </Paper>
+          )}
           <ModeCard
             title="Join live in Teams meeting"
             description="Tries to put WAI Coach in the scheduled Teams meeting with live audio. If that is not available, the coach calls you one-to-one instead so you still get replies."

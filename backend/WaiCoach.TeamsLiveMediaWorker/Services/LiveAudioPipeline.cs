@@ -87,14 +87,9 @@ public sealed class LiveAudioPipeline
             }
         }
 
-        void OnDisconnected()
-        {
-            _logger.LogInformation("Call disconnected: media socket closed. Stopping the live audio pipeline.");
-            linked.Cancel();
-        }
+        var callEnded = 0;
 
         transport.PcmReceived += OnPcm;
-        transport.Disconnected += OnDisconnected;
 
         await using var speech = _speechFactory.Create(16000);
         speech.SpeechRecognizing += text =>
@@ -119,6 +114,42 @@ public sealed class LiveAudioPipeline
             _logger.LogError("Speech recognition failure: {Details}", details);
         };
 
+        void OnDisconnected()
+        {
+            if (Interlocked.Exchange(ref callEnded, 1) == 1)
+            {
+                return;
+            }
+
+            _logger.LogInformation("Call disconnected: media socket closed. Flushing speech then stopping the live audio pipeline.");
+            try
+            {
+                speech.CloseInput();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Could not close STT input after disconnect.");
+            }
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(1500).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                }
+                finally
+                {
+                    transcripts.Writer.TryComplete();
+                    linked.Cancel();
+                }
+            });
+        }
+
+        transport.Disconnected += OnDisconnected;
+
         try
         {
             _logger.LogInformation("STT started for the live Teams audio socket.");
@@ -133,6 +164,19 @@ public sealed class LiveAudioPipeline
 
             await Task.WhenAny(incomingTask, conversationTask, outgoingTask, WaitForCancelAsync(ct))
                 .ConfigureAwait(false);
+
+            if (Volatile.Read(ref callEnded) == 1)
+            {
+                transcripts.Writer.TryComplete();
+                try
+                {
+                    await conversationTask.WaitAsync(TimeSpan.FromSeconds(45)).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "Waiting for the last learner turn after disconnect ended early.");
+                }
+            }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || ct.IsCancellationRequested)
         {
@@ -239,7 +283,25 @@ public sealed class LiveAudioPipeline
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
+                while (reader.TryRead(out var leftover))
+                {
+                    try
+                    {
+                        await PersistTurnAsync(leftover).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Could not persist the last learner turn after disconnect.");
+                    }
+                }
             }
+        }
+
+        async Task PersistTurnAsync(string transcript)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(
+                Math.Clamp(_options.RequestTimeoutSeconds, 15, 180)));
+            await _conversation.ReplyToTranscriptAsync(transcript, timeout.Token).ConfigureAwait(false);
         }
 
         async Task HandleTurnAsync(
@@ -252,8 +314,8 @@ public sealed class LiveAudioPipeline
             ConversationTurnResult? turn;
             try
             {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-                timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(_options.RequestTimeoutSeconds, 15, 180)));
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(
+                    Math.Clamp(_options.RequestTimeoutSeconds, 15, 180)));
                 turn = await _conversation.ReplyToTranscriptAsync(transcript, timeout.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
@@ -270,6 +332,12 @@ public sealed class LiveAudioPipeline
             if (turn is null || string.IsNullOrWhiteSpace(turn.AiText))
             {
                 _logger.LogInformation("AI request completed with no spoken reply.");
+                return;
+            }
+
+            if (Volatile.Read(ref callEnded) == 1)
+            {
+                _logger.LogInformation("Skipping TTS after disconnect so the learner turn can still be saved for feedback.");
                 return;
             }
 

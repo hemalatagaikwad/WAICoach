@@ -98,6 +98,12 @@ public sealed class LiveTurnLoop
 
         _logger.LogInformation("Live multi-turn listening on the Teams audio socket.");
         await SpeakOpeningAsync(cancellationToken).ConfigureAwait(false);
+        if (!_teamsMedia.HasLiveSocket)
+        {
+            _logger.LogInformation("Live audio socket closed during the opening line; ending the call so feedback can be generated.");
+            return;
+        }
+
         await _livePipeline.RunAsync(_teamsMedia, cancellationToken).ConfigureAwait(false);
     }
 

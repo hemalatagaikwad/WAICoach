@@ -87,13 +87,12 @@ public class PracticeSessionService : IPracticeSessionService
             return session.Feedback.ToDto();
         }
 
-        var messages = session.Messages.Count > 0
-            ? session.Messages.ToList()
-            : await _db.ConversationMessages
-                .Where(m => m.SessionId == session.Id)
-                .ToListAsync(cancellationToken);
+        var messages = await _db.ConversationMessages
+            .Where(m => m.SessionId == session.Id)
+            .OrderBy(m => m.CreatedAt)
+            .ToListAsync(cancellationToken);
 
-        if (!messages.Any(m => m.SenderType == "User"))
+        if (!HasLearnerUtterance(messages))
         {
             throw new InvalidOperationException("Send at least one message before ending the session.");
         }
@@ -106,7 +105,7 @@ public class PracticeSessionService : IPracticeSessionService
         {
             evaluation = await _feedbackAiService.EvaluateSessionAsync(
                 scenario,
-                messages.OrderBy(m => m.CreatedAt).ToList(),
+                messages,
                 cancellationToken);
         }
         catch (ClaudeApiException ex)
@@ -288,4 +287,7 @@ public class PracticeSessionService : IPracticeSessionService
 
         return true;
     }
+
+    public static bool HasLearnerUtterance(IEnumerable<ConversationMessage> messages)
+        => messages.Any(m => string.Equals(m.SenderType, "User", StringComparison.OrdinalIgnoreCase));
 }

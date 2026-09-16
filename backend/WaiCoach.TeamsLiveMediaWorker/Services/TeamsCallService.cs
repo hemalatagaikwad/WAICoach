@@ -32,6 +32,8 @@ public sealed class TeamsCallService
     private string? _lastCallState;
     private string? _lastCallId;
     private string? _lastTerminateReason;
+    private int _hadHumanParticipant;
+    private int _hangingUp;
     private TaskCompletionSource<bool> _joinOutcome = NewJoinOutcomeSource();
 
     public TeamsCallService(
@@ -144,6 +146,8 @@ public sealed class TeamsCallService
             _lastCallState = "queued";
             _lastCallId = null;
             _lastTerminateReason = null;
+            _hadHumanParticipant = 0;
+            _hangingUp = 0;
             _joinOutcome = NewJoinOutcomeSource();
         }
     }
@@ -376,6 +380,14 @@ public sealed class TeamsCallService
         finally
         {
             _mediaService.Detach();
+            try
+            {
+                CallDisconnected?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "CallDisconnected handler failed during hang-up.");
+            }
         }
     }
 
@@ -497,20 +509,80 @@ public sealed class TeamsCallService
             {
                 foreach (var participant in args.AddedResources)
                 {
-                    participant.OnUpdated += (_, _) => SyncIncomingVideoSubscriptions(call);
+                    participant.OnUpdated += (_, _) =>
+                    {
+                        SyncIncomingVideoSubscriptions(call);
+                        MaybeHangUpWhenLearnerLeft(call);
+                    };
                 }
 
                 SyncIncomingVideoSubscriptions(call);
+                MaybeHangUpWhenLearnerLeft(call);
             };
 
             foreach (var participant in call.Participants)
             {
-                participant.OnUpdated += (_, _) => SyncIncomingVideoSubscriptions(call);
+                participant.OnUpdated += (_, _) =>
+                {
+                    SyncIncomingVideoSubscriptions(call);
+                    MaybeHangUpWhenLearnerLeft(call);
+                };
             }
+
+            MaybeHangUpWhenLearnerLeft(call);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Could not observe Teams participants for incoming video; audio continues.");
+        }
+    }
+
+    private void MaybeHangUpWhenLearnerLeft(ICall call)
+    {
+        try
+        {
+            var humans = 0;
+            foreach (var participant in call.Participants)
+            {
+                var info = ToVideoParticipant(participant, _graph.ClientId);
+                if (!info.IsBotOrApplication && !info.IsInLobby)
+                {
+                    humans++;
+                }
+            }
+
+            if (humans > 0)
+            {
+                Interlocked.Exchange(ref _hadHumanParticipant, 1);
+                return;
+            }
+
+            if (Volatile.Read(ref _hadHumanParticipant) != 1)
+            {
+                _logger.LogDebug(
+                    "Teams roster has no learner yet for meeting {MeetingId}; waiting before hang-up.",
+                    _activeMeetingId);
+                return;
+            }
+
+            if (call.Resource?.State != CallState.Established)
+            {
+                return;
+            }
+
+            if (Interlocked.CompareExchange(ref _hangingUp, 1, 0) != 0)
+            {
+                return;
+            }
+
+            _logger.LogInformation(
+                "Learner left Teams meeting {MeetingId}; hanging up so feedback can be generated.",
+                _activeMeetingId);
+            _ = HangUpAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not inspect the roster after a participant change.");
         }
     }
 
