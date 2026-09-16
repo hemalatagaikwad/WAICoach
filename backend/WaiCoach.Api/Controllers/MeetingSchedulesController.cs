@@ -369,8 +369,8 @@ public class MeetingSchedulesController : ControllerBase
 
     /// <summary>
     /// Starts the coaching session and tries live meeting audio so the coach can hear and reply.
-    /// If live audio does not attach, rings the learner as a one-to-one Teams call instead of
-    /// falling back to a speak-only meeting join.
+    /// If the live worker is configured but media does not attach, Join live fails instead of
+    /// ringing a one-to-one call. A one-to-one call is used only when the worker is not configured.
     /// </summary>
     [HttpPost("{id:guid}/join-live")]
     public async Task<ActionResult<MeetingScheduleDto>> JoinLive(
@@ -414,16 +414,18 @@ public class MeetingSchedulesController : ControllerBase
         }
 
         var liveAttached = false;
+        LiveJoinWaitResult? joinWait = null;
         if (liveReady)
         {
             await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
             var notified = await _liveWorker.NotifyJoinAsync(meeting.Id, cancellationToken);
             if (notified)
             {
-                liveAttached = await _liveWorker.WaitUntilMediaAttachedAsync(
+                joinWait = await _liveWorker.WaitUntilMediaAttachedAsync(
                     meeting.Id,
                     TimeSpan.FromSeconds(50),
                     cancellationToken);
+                liveAttached = joinWait.Attached;
             }
         }
         else
@@ -431,12 +433,27 @@ public class MeetingSchedulesController : ControllerBase
             await _liveWorker.NotifyJoinAsync(meeting.Id, cancellationToken);
         }
 
+        if (!liveAttached && liveReady)
+        {
+            _logger.LogWarning(
+                "Live meeting audio did not attach for {MeetingId}. Not starting a one-to-one call. call={CallId} state={State} reason={Reason}",
+                id,
+                joinWait?.LastCallId ?? "(none)",
+                joinWait?.LastCallState ?? "(unknown)",
+                joinWait?.LastTerminateReason ?? "(none)");
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new
+            {
+                message = "WAI Coach could not join the Teams meeting with live audio. Graph ended the media call (often 500/1203002). Open TCP 8445 and UDP 8446-8455 from Teams to the worker VM, confirm the certificate SAN matches waicoach.resourceprojects.in, and retry Join live. A one-to-one ring is not used for this path.",
+                detail = joinWait?.LastTerminateReason
+            });
+        }
+
         if (!liveAttached)
         {
             try
             {
                 _logger.LogInformation(
-                    "Live meeting audio did not attach for {MeetingId}; starting a one-to-one coach call so the learner can talk and get replies. If media-status lastTerminateReason is Graph 500/1203002, republish TeamsLiveMediaWorker with the matched Calls.Media 1.2.0.15690 + Skype.Bots.Media 1.31.0.225-preview pair and open TCP 8445 to Teams.",
+                    "Live media worker is not configured for {MeetingId}; starting a one-to-one coach call so the learner can talk and get replies.",
                     id);
                 await _voiceCallService.CallLearnerAsync(id, cancellationToken);
             }

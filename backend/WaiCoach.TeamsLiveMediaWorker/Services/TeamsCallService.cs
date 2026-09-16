@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.Extensions.Options;
 using Microsoft.Graph.Communications.Calls;
@@ -397,18 +398,36 @@ public sealed class TeamsCallService
                 publicIp = parsed;
             }
 
+            var instance = new MediaPlatformInstanceSettings
+            {
+                CertificateThumbprint = _media.CertificateThumbprint,
+                InstanceInternalPort = _media.MediaInternalPort,
+                InstancePublicPort = _media.MediaPublicPort,
+                InstancePublicIPAddress = publicIp,
+                ServiceFqdn = _media.ServiceFqdn
+            };
+            if (_media.MediaUdpMinPort > 0
+                && _media.MediaUdpMaxPort >= _media.MediaUdpMinPort
+                && _media.MediaUdpMinPort != _media.MediaInternalPort)
+            {
+                instance.MediaPortRange = new PortRange(
+                    (uint)_media.MediaUdpMinPort,
+                    (uint)_media.MediaUdpMaxPort);
+            }
+
             var mediaPlatform = new MediaPlatformSettings
             {
                 ApplicationId = _graph.ClientId,
-                MediaPlatformInstanceSettings = new MediaPlatformInstanceSettings
-                {
-                    CertificateThumbprint = _media.CertificateThumbprint,
-                    InstanceInternalPort = _media.MediaInternalPort,
-                    InstancePublicPort = _media.MediaPublicPort,
-                    InstancePublicIPAddress = publicIp,
-                    ServiceFqdn = _media.ServiceFqdn
-                }
+                MediaPlatformInstanceSettings = instance
             };
+            _logger.LogInformation(
+                "Media platform instance FQDN={Fqdn} publicIp={PublicIp} mediaTcp={TcpPort} udpRange={UdpMin}-{UdpMax} notify={NotifyUrl}.",
+                _media.ServiceFqdn,
+                publicIp,
+                _media.MediaPublicPort,
+                _media.MediaUdpMinPort,
+                _media.MediaUdpMaxPort,
+                _media.NotificationUrl);
 
             builder.SetAuthenticationProvider(auth);
             builder.SetNotificationUrl(new Uri(_media.NotificationUrl));
@@ -614,8 +633,14 @@ public sealed class TeamsCallService
             && reason.Contains("1203002", StringComparison.Ordinal))
         {
             _logger.LogWarning(
-                "Graph 500/1203002 means Teams aborted media negotiation for call {CallId}. Confirm Microsoft.Graph.Communications.Calls.Media 1.2.0.15690 with Microsoft.Skype.Bots.Media 1.31.0.225-preview, TCP 8445 inbound from Teams (52.112.0.0/14 and 52.122.0.0/15), and that the certificate SAN matches ServiceFqdn {Fqdn} on public IP {PublicIp}.",
+                "Graph 500/1203002 means Teams aborted media negotiation for call {CallId}. From outside the VM run: openssl s_client -connect {Fqdn}:{Port} -servername {Fqdn}. NSG must allow inbound TCP {Port} plus UDP {UdpMin}-{UdpMax} from Teams (52.112.0.0/14, 52.122.0.0/15), egress TCP to those ranges (any dest port), cert SAN = {Fqdn}, public IP {PublicIp}, and Azure RSA TLS Issuing CA 03/04/07/08 in LocalMachine Intermediate CAs.",
                 call?.Id,
+                _media.ServiceFqdn,
+                _media.MediaPublicPort,
+                _media.ServiceFqdn,
+                _media.MediaPublicPort,
+                _media.MediaUdpMinPort,
+                _media.MediaUdpMaxPort,
                 _media.ServiceFqdn,
                 _media.InstancePublicIpAddress);
         }
@@ -671,16 +696,129 @@ public sealed class TeamsCallService
             }
 
             var cert = found[0];
+            var names = CertificateDnsNames(cert);
+            var fqdnMatch = HostNameMatches(_media.ServiceFqdn, names);
+            var keyKind = DescribePrivateKey(cert);
             _logger.LogInformation(
-                "Teams media certificate found. Subject={Subject} HasPrivateKey={HasPrivateKey} NotAfter={NotAfter:u}",
+                "Teams media certificate found. Subject={Subject} DnsNames={DnsNames} FqdnMatch={FqdnMatch} Key={Key} HasPrivateKey={HasPrivateKey} NotAfter={NotAfter:u}",
                 cert.Subject,
+                string.Join(", ", names),
+                fqdnMatch,
+                keyKind,
                 cert.HasPrivateKey,
                 cert.NotAfter);
+            if (!fqdnMatch)
+            {
+                _logger.LogWarning(
+                    "Certificate SAN/CN does not include ServiceFqdn {Fqdn}. Teams media TLS to {Fqdn}:8445 will fail with 500/1203002 until the cert matches.",
+                    _media.ServiceFqdn,
+                    _media.ServiceFqdn);
+            }
+
+            if (!string.IsNullOrWhiteSpace(_media.ServiceFqdn)
+                && !string.IsNullOrWhiteSpace(_media.InstancePublicIpAddress)
+                && IPAddress.TryParse(_media.InstancePublicIpAddress, out var expectedIp))
+            {
+                try
+                {
+                    var resolved = Dns.GetHostAddresses(_media.ServiceFqdn)
+                        .Where(ip => ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                        .ToArray();
+                    var dnsMatch = resolved.Any(ip => ip.Equals(expectedIp));
+                    _logger.LogInformation(
+                        "ServiceFqdn {Fqdn} resolves to {Addresses}; configured public IP {PublicIp}; match={Match}.",
+                        _media.ServiceFqdn,
+                        resolved.Length == 0 ? "(none)" : string.Join(", ", resolved.Select(ip => ip.ToString())),
+                        expectedIp,
+                        dnsMatch);
+                    if (!dnsMatch)
+                    {
+                        _logger.LogWarning(
+                            "DNS for {Fqdn} does not point at {PublicIp}. Teams will connect to the DNS A record, not InstancePublicIpAddress.",
+                            _media.ServiceFqdn,
+                            expectedIp);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Could not resolve ServiceFqdn {Fqdn}.", _media.ServiceFqdn);
+                }
+            }
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Could not inspect the Teams media certificate store.");
         }
+    }
+
+    private static string DescribePrivateKey(X509Certificate2 cert)
+    {
+        try
+        {
+            using var rsa = cert.GetRSAPrivateKey();
+            return rsa switch
+            {
+                RSACng cng => $"CNG/{cng.Key.Provider}",
+                RSACryptoServiceProvider csp => $"CSP/{csp.CspKeyContainerInfo.ProviderName}",
+                null => cert.HasPrivateKey ? "private-key-present" : "no-private-key",
+                _ => rsa.GetType().Name
+            };
+        }
+        catch (Exception)
+        {
+            return cert.HasPrivateKey ? "unreadable-private-key" : "no-private-key";
+        }
+    }
+
+    internal static IReadOnlyList<string> CertificateDnsNames(X509Certificate2 cert)
+    {
+        var names = new List<string>();
+        var cn = cert.GetNameInfo(X509NameType.DnsName, false);
+        if (!string.IsNullOrWhiteSpace(cn))
+        {
+            names.Add(cn);
+        }
+
+        foreach (var extension in cert.Extensions)
+        {
+            if (extension is not X509SubjectAlternativeNameExtension san)
+            {
+                continue;
+            }
+
+            foreach (var dns in san.EnumerateDnsNames())
+            {
+                if (!string.IsNullOrWhiteSpace(dns) && !names.Contains(dns, StringComparer.OrdinalIgnoreCase))
+                {
+                    names.Add(dns);
+                }
+            }
+        }
+
+        return names;
+    }
+
+    internal static bool HostNameMatches(string? fqdn, IEnumerable<string> names)
+    {
+        if (string.IsNullOrWhiteSpace(fqdn))
+        {
+            return false;
+        }
+
+        foreach (var name in names)
+        {
+            if (name.Equals(fqdn, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (name.StartsWith("*.", StringComparison.Ordinal) && fqdn.EndsWith(name[1..], StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     internal static OrganizerMeetingInfo CreateOrganizerMeetingInfo(string organizerId, string tenantId)

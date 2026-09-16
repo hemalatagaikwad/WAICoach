@@ -10,11 +10,17 @@ public interface ILiveMediaWorkerNotifier
     /// <summary>True when the VM worker can join with live meeting audio. Null if the worker is unreachable.</summary>
     Task<bool?> IsLiveMediaConfiguredAsync(CancellationToken cancellationToken = default);
 
-    Task<bool> WaitUntilMediaAttachedAsync(
+    Task<LiveJoinWaitResult> WaitUntilMediaAttachedAsync(
         Guid meetingId,
         TimeSpan timeout,
         CancellationToken cancellationToken = default);
 }
+
+public sealed record LiveJoinWaitResult(
+    bool Attached,
+    string? LastCallId = null,
+    string? LastCallState = null,
+    string? LastTerminateReason = null);
 
 public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
 {
@@ -85,7 +91,7 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
         return status?.Configured;
     }
 
-    public async Task<bool> WaitUntilMediaAttachedAsync(
+    public async Task<LiveJoinWaitResult> WaitUntilMediaAttachedAsync(
         Guid meetingId,
         TimeSpan timeout,
         CancellationToken cancellationToken = default)
@@ -93,7 +99,7 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
         var bases = _options.NotifyCandidates();
         if (bases.Count == 0)
         {
-            return false;
+            return new LiveJoinWaitResult(false);
         }
 
         LiveMediaStatus? lastStatus = null;
@@ -116,7 +122,7 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
                     {
                         _logger.LogWarning(
                             "TeamsLiveMediaWorker is not configured for live meeting audio.");
-                        return false;
+                        return new LiveJoinWaitResult(false);
                     }
 
                     var outcome = InterpretJoinPoll(parsed, meetingId);
@@ -125,7 +131,7 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
                         _logger.LogInformation(
                             "TeamsLiveMediaWorker attached live audio for meeting {MeetingId}.",
                             meetingId);
-                        return true;
+                        return new LiveJoinWaitResult(true, parsed.LastCallId, parsed.LastCallState, parsed.LastTerminateReason);
                     }
 
                     if (outcome == false)
@@ -136,7 +142,7 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
                             parsed.LastCallId ?? "(none)",
                             parsed.LastCallState ?? "(unknown)",
                             parsed.LastTerminateReason ?? "(none)");
-                        return false;
+                        return new LiveJoinWaitResult(false, parsed.LastCallId, parsed.LastCallState, parsed.LastTerminateReason);
                     }
 
                     break;
@@ -163,7 +169,11 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
             lastStatus?.LastCallId ?? "(none)",
             lastStatus?.LastCallState ?? "(unknown)",
             lastStatus?.LastTerminateReason ?? "(none)");
-        return false;
+        return new LiveJoinWaitResult(
+            false,
+            lastStatus?.LastCallId,
+            lastStatus?.LastCallState,
+            lastStatus?.LastTerminateReason);
     }
 
     private async Task<LiveMediaStatus?> ReadMediaStatusAsync(CancellationToken cancellationToken)

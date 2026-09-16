@@ -70,11 +70,13 @@ public sealed class Worker : BackgroundService
             {
                 _teamsCall.EnsureInitialized();
                 _logger.LogInformation(
-                    "Graph communications client is ready. NotificationUrl={NotifyUrl} FQDN={Fqdn} HttpsListenPort={HttpsPort} MediaPort={MediaPort}",
+                    "Graph communications client is ready. NotificationUrl={NotifyUrl} FQDN={Fqdn} HttpsListenPort={HttpsPort} MediaTcp={MediaPort} UdpRange={UdpMin}-{UdpMax}",
                     _options.NotificationUrl,
                     _options.ServiceFqdn,
                     _options.HttpsListenPort,
-                    _options.MediaPublicPort);
+                    _options.MediaPublicPort,
+                    _options.MediaUdpMinPort,
+                    _options.MediaUdpMaxPort);
             }
             catch (Exception ex)
             {
@@ -165,8 +167,11 @@ public sealed class Worker : BackgroundService
 
             await _conversation.VerifyPersistedAsync(stoppingToken);
             _logger.LogInformation(
-                "Live RTP did not stay attached for meeting {MeetingId}. Join live will fall back to speak-only Add AI. This meeting was not auto-completed.",
-                meetingId);
+                "Live RTP did not stay attached for meeting {MeetingId}. Join live will not ring a one-to-one call. Open TCP {TcpPort} and UDP {UdpMin}-{UdpMax} from Teams to this VM.",
+                meetingId,
+                _options.MediaPublicPort,
+                _options.MediaUdpMinPort,
+                _options.MediaUdpMaxPort);
         }
         finally
         {

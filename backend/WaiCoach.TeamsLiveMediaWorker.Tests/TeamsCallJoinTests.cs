@@ -18,4 +18,14 @@ public sealed class TeamsCallJoinTests
         Assert.True(info.Organizer!.User!.AdditionalData!.TryGetValue("tenantId", out var tenant));
         Assert.Equal("tenant-1", tenant?.ToString());
     }
+
+    [Theory]
+    [InlineData("waicoach.resourceprojects.in", "waicoach.resourceprojects.in", true)]
+    [InlineData("WAICOACH.resourceprojects.in", "waicoach.resourceprojects.in", true)]
+    [InlineData("*.resourceprojects.in", "waicoach.resourceprojects.in", true)]
+    [InlineData("other.example.com", "waicoach.resourceprojects.in", false)]
+    public void HostNameMatches_ChecksSanAndWildcard(string name, string fqdn, bool expected)
+    {
+        Assert.Equal(expected, TeamsCallService.HostNameMatches(fqdn, [name]));
+    }
 }

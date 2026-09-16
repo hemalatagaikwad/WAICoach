@@ -46,6 +46,14 @@ public class TeamsMediaOptions
     public int MediaPublicPort { get; set; } = 8445;
 
     /// <summary>
+    /// UDP/TCP range advertised to Teams for RTP. Must not overlap InstanceInternalPort (8445).
+    /// Open this range inbound from Teams and outbound to 52.112.0.0/14 and 52.122.0.0/15.
+    /// </summary>
+    public int MediaUdpMinPort { get; set; } = 8446;
+
+    public int MediaUdpMaxPort { get; set; } = 8455;
+
+    /// <summary>
     /// HTTPS port Graph uses for /api/calling when IIS:443 is unreachable. 0 = do not bind HTTPS.
     /// </summary>
     public int HttpsListenPort { get; set; }

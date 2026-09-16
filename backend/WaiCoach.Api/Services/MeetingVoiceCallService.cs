@@ -536,10 +536,11 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             var notified = await _liveWorker.NotifyJoinAsync(meetingId, cancellationToken);
             if (notified)
             {
-                liveAttached = await _liveWorker.WaitUntilMediaAttachedAsync(
+                var joinWait = await _liveWorker.WaitUntilMediaAttachedAsync(
                     meetingId,
                     TimeSpan.FromSeconds(50),
                     cancellationToken);
+                liveAttached = joinWait.Attached;
             }
         }
         else
