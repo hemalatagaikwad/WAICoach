@@ -54,3 +54,9 @@ Thumbs.db
 
 # Worker TTS test files
 **/tts-output/
+
+# Local test/build dumps (do not commit)
+backend/_tmp*/
+backend/_tmpbuild/
+backend/_tmptestout/
+backend/_tmpworkerout/
