@@ -120,13 +120,16 @@ public sealed class LiveMediaCallingProxyController : ControllerBase
                 target,
                 (int)response.StatusCode);
 
-            if (!string.IsNullOrWhiteSpace(json) && response.IsSuccessStatusCode)
+            if (response.IsSuccessStatusCode)
             {
                 var payload = json;
                 _ = Task.Run(async () =>
                 {
                     try
                     {
+                        // Worker decrypts Graph's calling payload and updates LastCallState
+                        // before we decide whether to POST complete / generate feedback.
+                        await Task.Delay(TimeSpan.FromSeconds(1), CancellationToken.None);
                         await _voiceCalls.TryCompleteLiveJoinsFromCallingAsync(payload, CancellationToken.None);
                     }
                     catch (Exception ex)

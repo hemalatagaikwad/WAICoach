@@ -173,7 +173,8 @@ export default function JoinMeetingPage() {
   }, [meeting, searchParams])
 
   useEffect(() => {
-    if (!meeting || !liveWaiting || meeting.status === 'Completed') return
+    if (!meeting || meeting.status === 'Completed') return
+    if (!liveWaiting && !isLiveWorkerJoin(meeting)) return
     let active = true
     const timer = window.setInterval(async () => {
       try {
@@ -185,9 +186,12 @@ export default function JoinMeetingPage() {
           navigate(feedbackPath(data.sessionId, inTeams))
         } else if (data.status === 'Completed') {
           setLiveWaiting(false)
+          if (data.sessionId && !data.hasFeedback) {
+            setError('The meeting ended, but feedback needs at least one spoken learner turn.')
+          }
         }
       } catch {
-        // Keep waiting until the worker completes the live meeting.
+        // Keep waiting until complete/feedback finishes after hang-up.
       }
     }, 3000)
     return () => {

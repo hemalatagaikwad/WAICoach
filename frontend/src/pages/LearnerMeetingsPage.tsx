@@ -46,6 +46,39 @@ export default function LearnerMeetingsPage() {
     void load()
   }, [load])
 
+  const liveMeetingIds = items
+    .filter((row) => row.status !== 'Completed' && isLiveWorkerJoin(row))
+    .map((row) => row.id)
+    .join(',')
+
+  useEffect(() => {
+    if (!liveMeetingIds) return
+    let active = true
+    const timer = window.setInterval(async () => {
+      try {
+        const latest = await getMyMeetings()
+        if (!active) return
+        setItems(latest)
+        const done = latest.find(
+          (row) =>
+            liveMeetingIds.includes(row.id) &&
+            row.status === 'Completed' &&
+            row.sessionId &&
+            row.hasFeedback,
+        )
+        if (done?.sessionId) {
+          navigate(`/feedback/${done.sessionId}`)
+        }
+      } catch {
+        // Keep waiting until complete/feedback runs after the live call ends.
+      }
+    }, 3000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [liveMeetingIds, navigate])
+
   async function handleJoinLive(id: string) {
     setBusyId(id)
     setHint(null)

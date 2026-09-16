@@ -62,6 +62,22 @@ public static class GraphCallEndedParser
         => string.Equals(state, "terminated", StringComparison.OrdinalIgnoreCase)
             || string.Equals(state, "terminating", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Graph often encrypts calling payloads, so plaintext <c>state: terminated</c> is missing.
+    /// After hang-up the worker can still report Established from the original join, so that
+    /// flag is ignored. A live call has ended when Graph says so, or the worker is idle
+    /// with LastCallState terminated/terminating.
+    /// </summary>
+    public static bool ShouldCompleteLiveJoin(
+        string? json,
+        bool attached,
+        bool joining,
+        string? lastCallState)
+        => IsCallEnded(json) || WorkerShowsLiveCallEnded(attached, joining, lastCallState);
+
+    public static bool WorkerShowsLiveCallEnded(bool attached, bool joining, string? lastCallState)
+        => !attached && !joining && IsTerminatedState(lastCallState);
+
     internal static bool IsEndedNotification(JsonElement notification)
     {
         if (notification.ValueKind != JsonValueKind.Object)
@@ -83,7 +99,49 @@ public static class GraphCallEndedParser
             return true;
         }
 
-        if (!notification.TryGetProperty("resourceData", out var data) || data.ValueKind != JsonValueKind.Object)
+        if (IsTerminatedState(ReadString(notification, "state")) && isCallResource)
+        {
+            return true;
+        }
+
+        if (!notification.TryGetProperty("resourceData", out var data))
+        {
+            return false;
+        }
+
+        if (data.ValueKind == JsonValueKind.String)
+        {
+            var raw = data.GetString();
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return false;
+            }
+
+            try
+            {
+                using var inner = JsonDocument.Parse(raw);
+                if (inner.RootElement.ValueKind != JsonValueKind.Object)
+                {
+                    return IsCallEnded(inner.RootElement);
+                }
+
+                var innerType = ReadString(inner.RootElement, "@odata.type") ?? string.Empty;
+                if (innerType.Contains("participant", StringComparison.OrdinalIgnoreCase)
+                    || innerType.Contains("Operation", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                return IsTerminatedState(ReadString(inner.RootElement, "state"))
+                    || IsCallEnded(inner.RootElement);
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+        }
+
+        if (data.ValueKind != JsonValueKind.Object)
         {
             return false;
         }

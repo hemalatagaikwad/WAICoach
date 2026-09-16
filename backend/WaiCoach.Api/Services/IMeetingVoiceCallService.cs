@@ -34,7 +34,7 @@ public interface IMeetingVoiceCallService
     /// Generate feedback the same way Call learner does once that live call has ended.
     /// </summary>
     Task TryCompleteLiveJoinsFromCallingAsync(
-        string json,
+        string? json,
         CancellationToken cancellationToken = default);
 
     /// <summary>

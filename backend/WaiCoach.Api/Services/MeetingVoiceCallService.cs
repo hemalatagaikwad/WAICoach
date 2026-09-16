@@ -383,21 +383,27 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
     }
 
     public async Task TryCompleteLiveJoinsFromCallingAsync(
-        string json,
+        string? json,
         CancellationToken cancellationToken = default)
     {
         var snapshot = await _liveWorker.GetSnapshotAsync(cancellationToken);
-        var endedByGraph = GraphCallEndedParser.IsCallEnded(json);
-        var endedByWorker = snapshot is not null
-            && !snapshot.Attached
-            && !snapshot.Established
-            && !snapshot.Joining
-            && GraphCallEndedParser.IsTerminatedState(snapshot.LastCallState);
-
-        if (!endedByGraph && !endedByWorker)
+        if (!GraphCallEndedParser.ShouldCompleteLiveJoin(
+                json,
+                snapshot?.Attached == true,
+                snapshot?.Joining == true,
+                snapshot?.LastCallState))
         {
             return;
         }
+
+        _logger.LogDebug(
+            "Live call end detected. graphEnded={GraphEnded} attached={Attached} joining={Joining} established={Established} state={State} meeting={MeetingId}",
+            GraphCallEndedParser.IsCallEnded(json),
+            snapshot?.Attached,
+            snapshot?.Joining,
+            snapshot?.Established,
+            snapshot?.LastCallState,
+            snapshot?.LastMeetingId ?? snapshot?.MeetingId);
 
         var meetingId = snapshot?.LastMeetingId
             ?? snapshot?.MeetingId
@@ -445,7 +451,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             cancellationToken);
         if (!hasLearnerUtterance)
         {
-            _logger.LogInformation(
+            _logger.LogDebug(
                 "Live Graph call ended for meeting {MeetingId} but there are no learner messages yet; leaving the meeting InProgress so Join live can be retried.",
                 meetingId);
             return;

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Alert, Box, Button, CircularProgress, Stack, Typography } from '@mui/material'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import axios from 'axios'
 import { getApiErrorMessage } from '../api/client'
 import { getFeedback } from '../api/waiCoachApi'
 import type { Feedback } from '../types'
@@ -22,13 +23,28 @@ export default function FeedbackPage() {
 
     async function load() {
       if (!sessionId) return
-      try {
-        const data = await getFeedback(sessionId)
-        if (active) setFeedback(data)
-      } catch (err) {
-        if (active) setError(getApiErrorMessage(err, 'Unable to load feedback for this session.'))
-      } finally {
-        if (active) setLoading(false)
+      let lastError: unknown
+      for (let attempt = 0; attempt < 15 && active; attempt++) {
+        try {
+          const data = await getFeedback(sessionId)
+          if (active) {
+            setFeedback(data)
+            setError(null)
+            setLoading(false)
+          }
+          return
+        } catch (err) {
+          lastError = err
+          const status = axios.isAxiosError(err) ? err.response?.status : undefined
+          if (status && status !== 404) {
+            break
+          }
+          await new Promise((resolve) => window.setTimeout(resolve, 2000))
+        }
+      }
+      if (active) {
+        setError(getApiErrorMessage(lastError, 'Unable to load feedback for this session.'))
+        setLoading(false)
       }
     }
 

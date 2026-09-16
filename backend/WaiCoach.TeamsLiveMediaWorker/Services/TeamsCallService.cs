@@ -104,7 +104,13 @@ public sealed class TeamsCallService
         {
             lock (_gate)
             {
-                return _call?.Resource?.State == CallState.Established
+                var state = _call?.Resource?.State;
+                if (_call is null || state is CallState.Terminated or CallState.Terminating)
+                {
+                    return false;
+                }
+
+                return state == CallState.Established
                     || (_joinOutcome.Task.IsCompletedSuccessfully && _joinOutcome.Task.Result);
             }
         }

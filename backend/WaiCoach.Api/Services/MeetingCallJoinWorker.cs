@@ -21,13 +21,14 @@ public class MeetingCallJoinWorker : BackgroundService
             {
                 using var scope = _scopeFactory.CreateScope();
                 var calls = scope.ServiceProvider.GetRequiredService<IMeetingVoiceCallService>();
-                if (!calls.IsEnabled)
+                if (calls.IsEnabled)
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken);
-                    continue;
+                    await calls.TryConnectDueMeetingsAsync(stoppingToken);
                 }
 
-                await calls.TryConnectDueMeetingsAsync(stoppingToken);
+                // Join live hang-up is not ACS CallDisconnected. Poll the worker so
+                // POST /complete still runs after Graph encrypts the calling payload.
+                await calls.TryCompleteLiveJoinsFromCallingAsync(json: null, stoppingToken);
             }
             catch (Exception ex)
             {
