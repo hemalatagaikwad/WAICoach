@@ -1,5 +1,6 @@
 using System.Net;
 using System.Security.Cryptography.X509Certificates;
+using Microsoft.Extensions.Options;
 using WaiCoach.TeamsLiveMediaWorker.Clients;
 using WaiCoach.TeamsLiveMediaWorker.Configuration;
 using WaiCoach.TeamsLiveMediaWorker.Services;
@@ -49,7 +50,13 @@ builder.Services.AddSingleton<ITeamsAudioTransport>(sp => sp.GetRequiredService<
 builder.Services.AddSingleton<IGraphNotificationSigningKeySource, OpenIdConnectSigningKeySource>();
 builder.Services.AddSingleton<GraphNotificationJwtValidator>();
 builder.Services.AddSingleton<TeamsCallService>();
-builder.Services.AddSingleton<LiveAudioPipeline>();
+builder.Services.AddSingleton(sp => new LiveAudioPipeline(
+    sp.GetRequiredService<ISpeechSessionFactory>(),
+    sp.GetRequiredService<ITextToSpeechService>(),
+    sp.GetRequiredService<ILiveConversation>(),
+    sp.GetRequiredService<IOptions<TeamsMediaOptions>>(),
+    sp.GetRequiredService<ILogger<LiveAudioPipeline>>(),
+    hangUp: () => sp.GetRequiredService<TeamsCallService>().HangUpAsync()));
 builder.Services.AddSingleton<LiveTurnLoop>();
 builder.Services.AddSingleton<LiveJoinQueue>();
 builder.Services.AddHostedService<Worker>();

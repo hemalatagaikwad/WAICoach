@@ -16,24 +16,33 @@ public sealed class LiveAudioPipeline
     private const int MinUtteranceCharacters = 2;
     private const int TtsTimeoutSeconds = 45;
 
+    private static readonly string[] EndPhrases =
+    [
+        "end meeting", "end the meeting", "that's all", "thats all",
+        "goodbye", "good bye", "finish", "complete the meeting", "hang up"
+    ];
+
     private readonly ISpeechSessionFactory _speechFactory;
     private readonly ITextToSpeechService _tts;
     private readonly ILiveConversation _conversation;
     private readonly TeamsMediaOptions _options;
     private readonly ILogger<LiveAudioPipeline> _logger;
+    private readonly Func<Task>? _hangUp;
 
     public LiveAudioPipeline(
         ISpeechSessionFactory speechFactory,
         ITextToSpeechService tts,
         ILiveConversation conversation,
         IOptions<TeamsMediaOptions> options,
-        ILogger<LiveAudioPipeline> logger)
+        ILogger<LiveAudioPipeline> logger,
+        Func<Task>? hangUp = null)
     {
         _speechFactory = speechFactory;
         _tts = tts;
         _conversation = conversation;
         _options = options.Value;
         _logger = logger;
+        _hangUp = hangUp;
     }
 
     public async Task RunAsync(ITeamsAudioTransport transport, CancellationToken cancellationToken)
@@ -310,6 +319,32 @@ public sealed class LiveAudioPipeline
             ITeamsAudioTransport audio,
             CancellationToken token)
         {
+            if (IsEndPhrase(transcript))
+            {
+                _logger.LogInformation(
+                    "Learner said an end phrase ({Transcript}); ending the live call so feedback can be generated.",
+                    transcript);
+                if (Interlocked.Exchange(ref callEnded, 1) == 0)
+                {
+                    transcripts.Writer.TryComplete();
+                    try
+                    {
+                        if (_hangUp is not null)
+                        {
+                            await _hangUp().ConfigureAwait(false);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Hang-up after the learner end phrase failed.");
+                    }
+
+                    linked.Cancel();
+                }
+
+                return;
+            }
+
             _logger.LogInformation("AI request started for session {SessionId}.", _conversation.SessionId);
             ConversationTurnResult? turn;
             try
@@ -538,6 +573,20 @@ public sealed class LiveAudioPipeline
         }
 
         return trimmed.Any(char.IsLetterOrDigit);
+    }
+
+    /// <summary>
+    /// Same spoken hang-up phrases as Call learner (<c>MeetingVoiceCallService</c>).
+    /// </summary>
+    internal static bool IsEndPhrase(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        var value = text.Trim().ToLowerInvariant();
+        return EndPhrases.Any(p => value.Contains(p, StringComparison.Ordinal));
     }
 
     internal static bool HasVoiceEnergy(byte[] pcm, double rmsThreshold = 1400)

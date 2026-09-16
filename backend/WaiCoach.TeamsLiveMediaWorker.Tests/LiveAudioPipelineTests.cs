@@ -123,6 +123,50 @@ public sealed class LiveAudioPipelineTests
         Assert.True(LiveAudioPipeline.HasVoiceEnergy(LoudPcmFrame()));
     }
 
+    [Theory]
+    [InlineData("goodbye")]
+    [InlineData("Good bye.")]
+    [InlineData("that's all")]
+    [InlineData("end the meeting")]
+    public void EndPhrase_MatchesCallLearnerHangUp(string text)
+    {
+        Assert.True(LiveAudioPipeline.IsEndPhrase(text));
+    }
+
+    [Fact]
+    public void NormalUtterance_IsNotEndPhrase()
+    {
+        Assert.False(LiveAudioPipeline.IsEndPhrase("Let's start the kickoff."));
+    }
+
+    [Fact]
+    public async Task EndPhrase_HangsUpWithoutCallingAi()
+    {
+        var speech = new FakeSpeechSession();
+        var conversation = new FakeConversation();
+        var transport = new FakeTeamsAudioTransport();
+        var hungUp = 0;
+        var pipeline = CreatePipeline(
+            speech,
+            conversation,
+            new FakeTts(),
+            hangUp: () =>
+            {
+                Interlocked.Exchange(ref hungUp, 1);
+                transport.Detach();
+                return Task.CompletedTask;
+            });
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var running = pipeline.RunAsync(transport, cts.Token);
+
+        await WaitUntilAsync(() => speech.Started, cts.Token);
+        speech.RaiseFinal("goodbye");
+        await running.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(1, hungUp);
+        Assert.Equal(0, conversation.Calls);
+    }
+
     [Fact]
     public async Task LearnerTalkingOverCoach_StopsPlayback()
     {
@@ -163,7 +207,8 @@ public sealed class LiveAudioPipelineTests
     private static LiveAudioPipeline CreatePipeline(
         FakeSpeechSession speech,
         ILiveConversation conversation,
-        ITextToSpeechService tts)
+        ITextToSpeechService tts,
+        Func<Task>? hangUp = null)
         => new(
             new StubSpeechFactory(speech),
             tts,
@@ -173,7 +218,8 @@ public sealed class LiveAudioPipelineTests
                 FrameDurationMilliseconds = 20,
                 RequestTimeoutSeconds = 30
             }),
-            NullLogger<LiveAudioPipeline>.Instance);
+            NullLogger<LiveAudioPipeline>.Instance,
+            hangUp);
 
     private static async Task WaitUntilAsync(Func<bool> condition, CancellationToken cancellationToken)
     {
