@@ -66,6 +66,30 @@ public sealed class LiveMediaJoinPollTests
 
         Assert.Null(LiveMediaWorkerNotifier.InterpretJoinPoll(status, MeetingId));
     }
+
+    [Fact]
+    public void ParseMediaStatus_CapturesGraphTerminateReason()
+    {
+        var status = LiveMediaWorkerNotifier.ParseMediaStatus("""
+            {
+              "configured": true,
+              "attached": false,
+              "established": false,
+              "joining": false,
+              "joinFinished": true,
+              "lastMeetingId": "e5a7eb1b-1664-4ab0-8ed3-734fcd44e2a2",
+              "lastCallState": "Terminated",
+              "lastCallId": "0d004b80-3014-46a5-94fd-88846706882f",
+              "lastTerminateReason": "Graph result 500/1203002: Server Internal Error. DiagCode: 500#1203002.@"
+            }
+            """);
+
+        Assert.NotNull(status);
+        Assert.Equal("0d004b80-3014-46a5-94fd-88846706882f", status.LastCallId);
+        Assert.Equal("Terminated", status.LastCallState);
+        Assert.Contains("1203002", status.LastTerminateReason);
+        Assert.False(LiveMediaWorkerNotifier.InterpretJoinPoll(status, Guid.Parse("e5a7eb1b-1664-4ab0-8ed3-734fcd44e2a2")));
+    }
 }
 
 public sealed class MeetingVoiceCallMarkerTests

@@ -96,6 +96,7 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
             return false;
         }
 
+        LiveMediaStatus? lastStatus = null;
         var deadline = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < deadline)
         {
@@ -110,6 +111,7 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
                         break;
                     }
 
+                    lastStatus = parsed;
                     if (!parsed.Configured)
                     {
                         _logger.LogWarning(
@@ -129,8 +131,11 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
                     if (outcome == false)
                     {
                         _logger.LogWarning(
-                            "TeamsLiveMediaWorker finished Join live for meeting {MeetingId} without an established audio socket.",
-                            meetingId);
+                            "TeamsLiveMediaWorker finished Join live for meeting {MeetingId} without an established audio socket. call={CallId} state={State} reason={Reason}",
+                            meetingId,
+                            parsed.LastCallId ?? "(none)",
+                            parsed.LastCallState ?? "(unknown)",
+                            parsed.LastTerminateReason ?? "(none)");
                         return false;
                     }
 
@@ -152,9 +157,12 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
         }
 
         _logger.LogWarning(
-            "TeamsLiveMediaWorker did not attach live audio for meeting {MeetingId} within {TimeoutSeconds}s.",
+            "TeamsLiveMediaWorker did not attach live audio for meeting {MeetingId} within {TimeoutSeconds}s. call={CallId} state={State} reason={Reason}",
             meetingId,
-            (int)timeout.TotalSeconds);
+            (int)timeout.TotalSeconds,
+            lastStatus?.LastCallId ?? "(none)",
+            lastStatus?.LastCallState ?? "(unknown)",
+            lastStatus?.LastTerminateReason ?? "(none)");
         return false;
     }
 
@@ -186,7 +194,7 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
         return null;
     }
 
-    private static LiveMediaStatus? ParseMediaStatus(string? body)
+    internal static LiveMediaStatus? ParseMediaStatus(string? body)
     {
         using var json = System.Text.Json.JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
         var root = json.RootElement;
@@ -216,8 +224,29 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
             lastMeetingId = parsedLast;
         }
 
-        return new LiveMediaStatus(configured, attached, established, joining, joinFinished, meetingId, lastMeetingId);
+        var lastCallId = ReadOptionalString(root, "lastCallId");
+        var lastCallState = ReadOptionalString(root, "lastCallState");
+        var lastTerminateReason = ReadOptionalString(root, "lastTerminateReason");
+
+        return new LiveMediaStatus(
+            configured,
+            attached,
+            established,
+            joining,
+            joinFinished,
+            meetingId,
+            lastMeetingId,
+            lastCallId,
+            lastCallState,
+            lastTerminateReason);
     }
+
+    private static string? ReadOptionalString(System.Text.Json.JsonElement root, string name)
+        => root.TryGetProperty(name, out var value)
+            && value.ValueKind == System.Text.Json.JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(value.GetString())
+            ? value.GetString()
+            : null;
 
     internal static bool? InterpretJoinPoll(LiveMediaStatus status, Guid meetingId)
     {
@@ -244,7 +273,10 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
         bool Joining,
         bool JoinFinished,
         Guid? MeetingId,
-        Guid? LastMeetingId);
+        Guid? LastMeetingId,
+        string? LastCallId = null,
+        string? LastCallState = null,
+        string? LastTerminateReason = null);
 
     private static string Truncate(string? value)
     {

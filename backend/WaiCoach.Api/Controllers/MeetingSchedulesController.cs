@@ -436,7 +436,7 @@ public class MeetingSchedulesController : ControllerBase
             try
             {
                 _logger.LogInformation(
-                    "Live meeting audio did not attach for {MeetingId}; starting a one-to-one coach call so the learner can talk and get replies.",
+                    "Live meeting audio did not attach for {MeetingId}; starting a one-to-one coach call so the learner can talk and get replies. If media-status lastTerminateReason is Graph 500/1203002, republish TeamsLiveMediaWorker with the matched Calls.Media 1.2.0.15690 + Skype.Bots.Media 1.31.0.225-preview pair and open TCP 8445 to Teams.",
                     id);
                 await _voiceCallService.CallLearnerAsync(id, cancellationToken);
             }

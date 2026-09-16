@@ -30,6 +30,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
     private readonly AzureSpeechOptions _speechOptions;
     private readonly CallAudioCache _audioCache;
     private readonly ISpeechService _speechService;
+    private readonly ILiveMediaWorkerNotifier _liveWorker;
     private readonly ILogger<MeetingVoiceCallService> _logger;
     private readonly ConcurrentDictionary<Guid, CallRuntime> _runtimes = new();
 
@@ -49,6 +50,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         IOptions<AzureSpeechOptions> speechOptions,
         CallAudioCache audioCache,
         ISpeechService speechService,
+        ILiveMediaWorkerNotifier liveWorker,
         ILogger<MeetingVoiceCallService> logger)
     {
         _scopeFactory = scopeFactory;
@@ -57,6 +59,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         _speechOptions = speechOptions.Value;
         _audioCache = audioCache;
         _speechService = speechService;
+        _liveWorker = liveWorker;
         _logger = logger;
         if (_acs.Enabled)
         {
@@ -475,20 +478,87 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             if (_runtimes.TryGetValue(id, out var runtime) && runtime.TwoWayAudio == 1)
             {
                 _logger.LogInformation(
-                    "Skipping calendar auto-call for meeting {MeetingId}; a one-to-one coach call is already in progress.",
+                    "Skipping calendar auto-join for meeting {MeetingId}; a one-to-one coach call is already in progress.",
                     id);
                 continue;
             }
 
             try
             {
-                await CallLearnerAsync(id, cancellationToken);
+                await JoinScheduledTeamsMeetingAsync(id, cancellationToken);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Automatic one-to-one coach call failed for meeting {MeetingId}", id);
+                _logger.LogWarning(ex, "Automatic Teams meeting join failed for meeting {MeetingId}", id);
             }
         }
+    }
+
+    /// <summary>
+    /// Puts WAI Coach in the calendar Teams meeting (live worker when configured, otherwise Add AI)
+    /// so the learner sees the coach after joining from Teams calendar.
+    /// </summary>
+    private async Task JoinScheduledTeamsMeetingAsync(Guid meetingId, CancellationToken cancellationToken)
+    {
+        using (var scope = _scopeFactory.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<WaiCoachDbContext>();
+            var sessions = scope.ServiceProvider.GetRequiredService<IPracticeSessionService>();
+            var meeting = await db.MeetingSchedules
+                .Include(m => m.Scenario)
+                .Include(m => m.User)
+                .SingleOrDefaultAsync(m => m.Id == meetingId, cancellationToken);
+            if (meeting is null || string.Equals(meeting.Status, "Completed", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            await EnsureSessionAsync(meeting, sessions, cancellationToken);
+            meeting.Status = "InProgress";
+            meeting.UpdatedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        var liveReady = await _liveWorker.IsLiveMediaConfiguredAsync(cancellationToken) == true;
+        try
+        {
+            await PrepareLiveWorkerJoinAsync(meetingId, dropExistingJoin: liveReady, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Lobby bypass failed for calendar join {MeetingId}.", meetingId);
+        }
+
+        var liveAttached = false;
+        if (liveReady)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
+            var notified = await _liveWorker.NotifyJoinAsync(meetingId, cancellationToken);
+            if (notified)
+            {
+                liveAttached = await _liveWorker.WaitUntilMediaAttachedAsync(
+                    meetingId,
+                    TimeSpan.FromSeconds(50),
+                    cancellationToken);
+            }
+        }
+        else
+        {
+            await _liveWorker.NotifyJoinAsync(meetingId, cancellationToken);
+        }
+
+        if (liveAttached)
+        {
+            _logger.LogInformation(
+                "Calendar auto-join attached live meeting audio for {MeetingId}. The coach is in the Teams meeting.",
+                meetingId);
+            return;
+        }
+
+        _logger.LogInformation(
+            "Live worker did not attach for calendar meeting {MeetingId}; adding the coach with Graph Join (speak-only in the meeting).",
+            meetingId);
+        await ConnectAsync(meetingId, force: true, cancellationToken);
     }
 
     private async Task OnCallConnectedAsync(

@@ -27,8 +27,8 @@ public class AzureCommunicationOptions
     public int JoinWindowMinutes { get; set; } = 90;
 
     /// <summary>
-    /// When true, WAI Coach rings the learner as a 1:1 Teams call around ScheduledAt so they
-    /// can talk back and forth without using the frontend.
+    /// When true, WAI Coach joins the scheduled Teams meeting around ScheduledAt so calendar Join
+    /// shows the coach in the roster. Prefers the VM live-media worker; otherwise Add AI (speak-only).
     /// </summary>
     public bool AutoJoinCalendarMeetings { get; set; } = true;
 

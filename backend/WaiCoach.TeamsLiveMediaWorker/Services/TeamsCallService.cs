@@ -609,6 +609,16 @@ public sealed class TeamsCallService
                 _lastTerminateReason = reason;
             }
         }
+
+        if (reason is not null
+            && reason.Contains("1203002", StringComparison.Ordinal))
+        {
+            _logger.LogWarning(
+                "Graph 500/1203002 means Teams aborted media negotiation for call {CallId}. Confirm Microsoft.Graph.Communications.Calls.Media 1.2.0.15690 with Microsoft.Skype.Bots.Media 1.31.0.225-preview, TCP 8445 inbound from Teams (52.112.0.0/14 and 52.122.0.0/15), and that the certificate SAN matches ServiceFqdn {Fqdn} on public IP {PublicIp}.",
+                call?.Id,
+                _media.ServiceFqdn,
+                _media.InstancePublicIpAddress);
+        }
     }
 
     private void MarkJoinFinished()
