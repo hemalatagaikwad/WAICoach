@@ -459,7 +459,7 @@ public class MeetingSchedulesController : ControllerBase
                 joinWait?.LastTerminateReason ?? "(none)");
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new
             {
-                message = "WAI Coach could not join the Teams meeting with live audio. Graph ended the media call (often 500/1203002). Open TCP 8445 and UDP 8446-8455 from Teams to the worker VM, confirm the certificate SAN matches waicoach.resourceprojects.in, and retry Join live. A one-to-one ring is not used for this path.",
+                message = "WAI Coach could not join the Teams meeting with live audio. Graph ended the media call (often 500/1203002). Open TCP 8445 and UDP 8446-9445 from Teams to the worker VM, confirm the certificate SAN matches waicoach.resourceprojects.in, and retry Join live. A one-to-one ring is not used for this path.",
                 detail = joinWait?.LastTerminateReason
             });
         }

@@ -51,7 +51,7 @@ public class TeamsMediaOptions
     /// </summary>
     public int MediaUdpMinPort { get; set; } = 8446;
 
-    public int MediaUdpMaxPort { get; set; } = 8455;
+    public int MediaUdpMaxPort { get; set; } = 9445;
 
     /// <summary>
     /// HTTPS port Graph uses for /api/calling when IIS:443 is unreachable. 0 = do not bind HTTPS.
