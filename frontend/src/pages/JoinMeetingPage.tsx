@@ -109,7 +109,7 @@ export default function JoinMeetingPage() {
     setCallHint(null)
     const openedTeams = openTeamsMeetingWindow(meeting)
     if (openedTeams) {
-      setCallHint('Teams is opening. Join that meeting, listen for the coach opening line, then answer the incoming WAI Coach call to reply.')
+      setCallHint('Teams is opening. If live audio connects, speak in the meeting. Otherwise WAI Coach will ring you for a one-to-one call — answer it to talk in real time.')
     }
     try {
       setCurrentUserId(meeting.userId)
@@ -307,7 +307,7 @@ export default function JoinMeetingPage() {
           )}
           <ModeCard
             title="Join live in Teams meeting"
-            description="Opens the scheduled Teams meeting first, then puts WAI Coach in that same meeting with live audio. Stay in the Teams window after it opens."
+            description="Opens the Teams meeting and tries live in-meeting audio. If that cannot connect, WAI Coach rings you on a one-to-one call for real-time two-way voice."
             icon={<Groups />}
             disabled={liveJoining || ringing || joining !== null}
             loading={liveJoining}

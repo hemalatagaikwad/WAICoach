@@ -157,7 +157,7 @@ export default function MeetingsPage() {
 
   async function handleJoinLive(row: MeetingSchedule) {
     if (openTeamsMeetingWindow(row)) {
-      showToast('Teams is opening. Join that meeting, then wait while WAI Coach enters with live audio.', 'info')
+      showToast('Teams is opening. If live audio fails, WAI Coach will ring the learner for a one-to-one call.', 'info')
     }
     try {
       const updated = await joinMeetingLive(row.id)

@@ -384,10 +384,9 @@ public class MeetingSchedulesController : ControllerBase
     }
 
     /// <summary>
-    /// Starts the coaching session and tries live meeting audio so the coach can hear and reply.
-    /// If the live worker is configured but media does not attach, the coach still joins the
-    /// calendar meeting with Graph (speak-only). A one-to-one call is used only when the worker
-    /// is not configured.
+    /// Starts the coaching session and tries live meeting audio so the coach can hear and reply
+    /// inside the Teams meeting. When live media cannot attach, rings the learner on a real-time
+    /// one-to-one Teams call instead of a speak-only meeting join.
     /// </summary>
     [HttpPost("{id:guid}/join-live")]
     public async Task<ActionResult<MeetingScheduleDto>> JoinLive(
@@ -450,37 +449,26 @@ public class MeetingSchedulesController : ControllerBase
             await _liveWorker.NotifyJoinAsync(meeting.Id, cancellationToken);
         }
 
-        if (!liveAttached && liveReady)
+        if (!liveAttached)
         {
-            _logger.LogWarning(
-                "Live meeting audio did not attach for {MeetingId}. Adding the coach with Graph Join so it still appears in Teams. call={CallId} state={State} reason={Reason}",
-                id,
-                joinWait?.LastCallId ?? "(none)",
-                joinWait?.LastCallState ?? "(unknown)",
-                joinWait?.LastTerminateReason ?? "(none)");
-            try
+            if (liveReady)
             {
-                await _voiceCallService.ConnectAsync(id, force: true, cancellationToken);
+                _logger.LogWarning(
+                    "Live meeting audio did not attach for {MeetingId}. Starting a one-to-one coach call for real-time two-way voice. call={CallId} state={State} reason={Reason}",
+                    id,
+                    joinWait?.LastCallId ?? "(none)",
+                    joinWait?.LastCallState ?? "(unknown)",
+                    joinWait?.LastTerminateReason ?? "(none)");
             }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Graph Join fallback failed after live media miss for {MeetingId}.", id);
-                return StatusCode(StatusCodes.Status503ServiceUnavailable, new
-                {
-                    message = "WAI Coach could not stay in the Teams meeting. Graph ended live audio (often 500/1203002) and the meeting join fallback also failed. Stay in the Teams meeting and retry Join live, or use Talk to WAI Coach.",
-                    detail = string.IsNullOrWhiteSpace(joinWait?.LastTerminateReason)
-                        ? ex.Message
-                        : $"{joinWait.LastTerminateReason} Fallback: {ex.Message}"
-                });
-            }
-        }
-        else if (!liveAttached)
-        {
-            try
+            else
             {
                 _logger.LogInformation(
                     "Live media worker is not configured for {MeetingId}; starting a one-to-one coach call so the learner can talk and get replies.",
                     id);
+            }
+
+            try
+            {
                 await _voiceCallService.CallLearnerAsync(id, cancellationToken);
             }
             catch (Exception ex)
@@ -488,7 +476,10 @@ public class MeetingSchedulesController : ControllerBase
                 _logger.LogWarning(ex, "One-to-one coach call failed during Join live {MeetingId}.", id);
                 return StatusCode(StatusCodes.Status503ServiceUnavailable, new
                 {
-                    message = "WAI Coach could not start a two-way call. Check Graph calling and the learner's Microsoft 365 email."
+                    message = "WAI Coach could not start a real-time two-way call. Check Graph calling, ngrok, and the learner's Microsoft 365 email.",
+                    detail = liveReady && !string.IsNullOrWhiteSpace(joinWait?.LastTerminateReason)
+                        ? joinWait.LastTerminateReason
+                        : ex.Message
                 });
             }
         }

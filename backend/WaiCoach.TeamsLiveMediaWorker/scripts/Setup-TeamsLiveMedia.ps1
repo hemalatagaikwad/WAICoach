@@ -115,4 +115,4 @@ Write-Host "`nNext steps:" -ForegroundColor Green
 Write-Host "  1. Confirm Azure NSG allows inbound TCP $MediaTcpPort and UDP $UdpMin-$UdpMax from 52.112.0.0/14 and 52.122.0.0/15."
 Write-Host "  2. cd to the worker folder that contains WaiCoach.TeamsLiveMediaWorker.dll and appsettings.Development.local.json"
 Write-Host "  3. dotnet restore && dotnet run --project WaiCoach.TeamsLiveMediaWorker.csproj"
-Write-Host "  4. Join live once. Success log: 'Teams call connected (established)' — not 500/1203002."
+Write-Host "  4. Join live once. Success log: 'Teams call connected (established)' - not 500/1203002."
