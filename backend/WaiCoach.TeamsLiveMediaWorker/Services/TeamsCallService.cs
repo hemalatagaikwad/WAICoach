@@ -440,7 +440,8 @@ public sealed class TeamsCallService
             var mediaPlatform = new MediaPlatformSettings
             {
                 ApplicationId = _graph.ClientId,
-                MediaPlatformInstanceSettings = instance
+                MediaPlatformInstanceSettings = instance,
+                MediaPlatformLogger = new MediaPlatformTraceLogger(_logger)
             };
             _logger.LogInformation(
                 "Media platform instance FQDN={Fqdn} publicIp={PublicIp} mediaTcp={TcpPort} udpRange={UdpMin}-{UdpMax} notify={NotifyUrl}.",
@@ -1009,4 +1010,26 @@ public sealed class TeamsCallService
 
     private static string? FirstNonEmpty(params string?[] values)
         => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim();
+
+    /// <summary>
+    /// Forwards native media-platform traces to the worker logger.
+    /// Verbose is written at Information so it is visible with the default log level.
+    /// </summary>
+    private sealed class MediaPlatformTraceLogger : IMediaPlatformLogger
+    {
+        private readonly ILogger _logger;
+
+        public MediaPlatformTraceLogger(ILogger logger) => _logger = logger;
+
+        public void WriteLog(Microsoft.Skype.Bots.Media.LogLevel level, string logStatement)
+        {
+            var mapped = level switch
+            {
+                Microsoft.Skype.Bots.Media.LogLevel.Error => Microsoft.Extensions.Logging.LogLevel.Error,
+                Microsoft.Skype.Bots.Media.LogLevel.Warning => Microsoft.Extensions.Logging.LogLevel.Warning,
+                _ => Microsoft.Extensions.Logging.LogLevel.Information
+            };
+            _logger.Log(mapped, "[SkypeBotsMediaPlatform] {Message}", logStatement);
+        }
+    }
 }
