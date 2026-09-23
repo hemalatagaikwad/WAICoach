@@ -50,6 +50,7 @@ builder.Services.AddSingleton<ITeamsAudioTransport>(sp => sp.GetRequiredService<
 builder.Services.AddSingleton<IGraphNotificationSigningKeySource, OpenIdConnectSigningKeySource>();
 builder.Services.AddSingleton<GraphNotificationJwtValidator>();
 builder.Services.AddSingleton<TeamsCallService>();
+builder.Services.AddSingleton<TeamsMediaHostValidator>();
 builder.Services.AddSingleton(sp => new LiveAudioPipeline(
     sp.GetRequiredService<ISpeechSessionFactory>(),
     sp.GetRequiredService<ITextToSpeechService>(),
@@ -76,9 +77,10 @@ app.MapPost("/internal/join/{meetingId:guid}", async (
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
-app.MapGet("/internal/media-status", (TeamsCallService calls, TeamsMediaService media) =>
+app.MapGet("/internal/media-status", (TeamsCallService calls, TeamsMediaService media, TeamsMediaHostValidator validator) =>
 {
     var config = calls.DescribeLiveMediaConfig();
+    var preflight = validator.Validate();
     return Results.Ok(new
     {
         configured = calls.IsLiveMediaConfigured,
@@ -92,6 +94,7 @@ app.MapGet("/internal/media-status", (TeamsCallService calls, TeamsMediaService 
         lastCallState = calls.LastCallState,
         lastCallId = calls.LastCallId,
         lastTerminateReason = calls.LastTerminateReason,
+        preflightIssues = preflight,
         config
     });
 });

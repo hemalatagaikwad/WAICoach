@@ -233,7 +233,8 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
 
     public async Task<MeetingSchedule> CallLearnerAsync(
         Guid meetingId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool dropExistingJoin = true)
     {
         var callbackBase = RequireCallbackBaseUrl();
 
@@ -264,7 +265,10 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
 
         await EnsureSessionAsync(meeting, sessions, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
-        await DropPreviousCallAsync(db, meeting, cancellationToken);
+        if (dropExistingJoin)
+        {
+            await DropPreviousCallAsync(db, meeting, cancellationToken);
+        }
 
         // Set before placing the call so the very first playPrompt callback already
         // knows this call may listen.
@@ -990,6 +994,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
 
         if (Interlocked.Exchange(ref runtime.OpeningPlayed, 1) == 1)
         {
+            await StartGraphListenAsync(meetingId, callId, cancellationToken);
             return;
         }
 
@@ -1135,11 +1140,11 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             if (Interlocked.Exchange(ref once.ListenSkipLogged, 1) == 0)
             {
                 _logger.LogInformation(
-                    "Meeting {MeetingId} stays one-way: the coach speaks, but Graph cannot capture meeting audio " +
-                    "without app-hosted media. Learners reply from the WAI Coach chat or voice page.",
+                    "Meeting {MeetingId} is speak-only in Teams. Graph cannot hear meeting audio, so the coach will ring the learner for a two-way call after the opening.",
                     meetingId);
             }
 
+            await TryRingLearnerAfterMeetingOpeningAsync(meetingId, cancellationToken);
             return;
         }
 
@@ -1170,6 +1175,32 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             _logger.LogWarning(
                 ex,
                 "Graph recordResponse failed for meeting {MeetingId}. The AI is still in the meeting roster.",
+                meetingId);
+        }
+    }
+
+    private async Task TryRingLearnerAfterMeetingOpeningAsync(
+        Guid meetingId,
+        CancellationToken cancellationToken)
+    {
+        var runtime = _runtimes.GetOrAdd(meetingId, _ => new CallRuntime());
+        if (Interlocked.Exchange(ref runtime.TwoWayRingStarted, 1) == 1)
+        {
+            return;
+        }
+
+        try
+        {
+            await CallLearnerAsync(meetingId, cancellationToken, dropExistingJoin: false);
+            _logger.LogInformation(
+                "Rang the learner after the meeting opening for {MeetingId} so they can reply on a two-way call.",
+                meetingId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Could not ring the learner after the meeting opening for {MeetingId}. Use Talk to WAI Coach.",
                 meetingId);
         }
     }
@@ -1587,6 +1618,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         public int Listening;
         public int ListenSkipLogged;
         public int TwoWayAudio;
+        public int TwoWayRingStarted;
         public int CombinedPlayListen;
         public int ListenGeneration;
     }

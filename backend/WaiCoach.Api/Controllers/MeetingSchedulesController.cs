@@ -385,8 +385,9 @@ public class MeetingSchedulesController : ControllerBase
 
     /// <summary>
     /// Starts the coaching session and tries live meeting audio so the coach can hear and reply.
-    /// If the live worker is configured but media does not attach, Join live fails instead of
-    /// ringing a one-to-one call. A one-to-one call is used only when the worker is not configured.
+    /// If the live worker is configured but media does not attach, the coach still joins the
+    /// calendar meeting with Graph (speak-only). A one-to-one call is used only when the worker
+    /// is not configured.
     /// </summary>
     [HttpPost("{id:guid}/join-live")]
     public async Task<ActionResult<MeetingScheduleDto>> JoinLive(
@@ -452,19 +453,28 @@ public class MeetingSchedulesController : ControllerBase
         if (!liveAttached && liveReady)
         {
             _logger.LogWarning(
-                "Live meeting audio did not attach for {MeetingId}. Not starting a one-to-one call. call={CallId} state={State} reason={Reason}",
+                "Live meeting audio did not attach for {MeetingId}. Adding the coach with Graph Join so it still appears in Teams. call={CallId} state={State} reason={Reason}",
                 id,
                 joinWait?.LastCallId ?? "(none)",
                 joinWait?.LastCallState ?? "(unknown)",
                 joinWait?.LastTerminateReason ?? "(none)");
-            return StatusCode(StatusCodes.Status503ServiceUnavailable, new
+            try
             {
-                message = "WAI Coach could not join the Teams meeting with live audio. Graph ended the media call (often 500/1203002). Open TCP 8445 and UDP 8446-9445 from Teams to the worker VM, confirm the certificate SAN matches waicoach.resourceprojects.in, and retry Join live. A one-to-one ring is not used for this path.",
-                detail = joinWait?.LastTerminateReason
-            });
+                await _voiceCallService.ConnectAsync(id, force: true, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Graph Join fallback failed after live media miss for {MeetingId}.", id);
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new
+                {
+                    message = "WAI Coach could not stay in the Teams meeting. Graph ended live audio (often 500/1203002) and the meeting join fallback also failed. Stay in the Teams meeting and retry Join live, or use Talk to WAI Coach.",
+                    detail = string.IsNullOrWhiteSpace(joinWait?.LastTerminateReason)
+                        ? ex.Message
+                        : $"{joinWait.LastTerminateReason} Fallback: {ex.Message}"
+                });
+            }
         }
-
-        if (!liveAttached)
+        else if (!liveAttached)
         {
             try
             {

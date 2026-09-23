@@ -20,7 +20,8 @@ public interface IMeetingVoiceCallService
     /// </summary>
     Task<MeetingSchedule> CallLearnerAsync(
         Guid meetingId,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        bool dropExistingJoin = true);
 
     Task HandleCallbackEventsAsync(IEnumerable<CloudEvent> events, CancellationToken cancellationToken = default);
 

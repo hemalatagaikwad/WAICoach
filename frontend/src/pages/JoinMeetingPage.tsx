@@ -18,11 +18,10 @@ import {
   feedbackPath,
   isTeamsPath,
   meetingCanViewFeedback,
-  resolveNativeTeamsJoinUrl,
   teamsBotJoinChatUrl,
   joinLiveStatusMessage,
-  isLiveWorkerJoin,
-  toTeamsDesktopJoinUrl,
+  isInMeetingCoachJoin,
+  openTeamsMeetingWindow,
   textPracticePath,
   voicePracticePath,
 } from '../utils/appRoutes'
@@ -108,18 +107,17 @@ export default function JoinMeetingPage() {
     setLiveJoining(true)
     setError(null)
     setCallHint(null)
+    const openedTeams = openTeamsMeetingWindow(meeting)
+    if (openedTeams) {
+      setCallHint('Teams is opening. Join that meeting, listen for the coach opening line, then answer the incoming WAI Coach call to reply.')
+    }
     try {
       setCurrentUserId(meeting.userId)
       const updated = await joinMeetingLive(meeting.id)
       setMeeting(updated)
       setCallHint(joinLiveStatusMessage(updated))
-      if (isLiveWorkerJoin(updated)) {
+      if (isInMeetingCoachJoin(updated)) {
         setLiveWaiting(true)
-        const teamsUrl = resolveNativeTeamsJoinUrl(updated)
-        if (teamsUrl) {
-          await new Promise((resolve) => window.setTimeout(resolve, 2500))
-          window.open(toTeamsDesktopJoinUrl(teamsUrl), '_blank', 'noopener,noreferrer')
-        }
       }
     } catch (err) {
       setError(getApiErrorMessage(err, 'Unable to start live join.'))
@@ -174,7 +172,7 @@ export default function JoinMeetingPage() {
 
   useEffect(() => {
     if (!meeting || meeting.status === 'Completed') return
-    if (!liveWaiting && !isLiveWorkerJoin(meeting)) return
+    if (!liveWaiting && !isInMeetingCoachJoin(meeting)) return
     let active = true
     const timer = window.setInterval(async () => {
       try {
@@ -290,7 +288,7 @@ export default function JoinMeetingPage() {
             onClick={() => void startTwoWayCall()}
           />
           {callHint ? <Alert severity="info">{callHint}</Alert> : null}
-          {(liveWaiting || isLiveWorkerJoin(meeting)) && (
+          {(liveWaiting || isInMeetingCoachJoin(meeting)) && (
             <Paper sx={{ p: 2 }}>
               <Stack spacing={1.5} alignItems="flex-start">
                 <Typography color="text.secondary" variant="body2">
@@ -309,7 +307,7 @@ export default function JoinMeetingPage() {
           )}
           <ModeCard
             title="Join live in Teams meeting"
-            description="Tries to put WAI Coach in the scheduled Teams meeting with live audio. If that is not available, the coach calls you one-to-one instead so you still get replies."
+            description="Opens the scheduled Teams meeting first, then puts WAI Coach in that same meeting with live audio. Stay in the Teams window after it opens."
             icon={<Groups />}
             disabled={liveJoining || ringing || joining !== null}
             loading={liveJoining}

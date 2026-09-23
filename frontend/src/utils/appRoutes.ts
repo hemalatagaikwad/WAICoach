@@ -69,6 +69,18 @@ export function isLiveWorkerJoin(meeting?: {
   return meeting?.acsCallConnectionId === LIVE_WORKER_JOIN_MARKER
 }
 
+/** Coach is in the calendar meeting (live audio or Graph/Add AI), not a 1:1 ring. */
+export function isInMeetingCoachJoin(meeting?: {
+  acsCallConnectionId?: string | null
+  twoWayPeerCall?: boolean
+}): boolean {
+  if (!meeting?.acsCallConnectionId || meeting.twoWayPeerCall) {
+    return false
+  }
+
+  return true
+}
+
 export function joinLiveStatusMessage(meeting?: {
   acsCallConnectionId?: string | null
   twoWayPeerCall?: boolean
@@ -77,7 +89,11 @@ export function joinLiveStatusMessage(meeting?: {
     return 'WAI Coach is in the meeting with live audio. After the opening line, unmute and speak — it will reply.'
   }
 
-  return 'WAI Coach is calling you in Teams as a one-to-one call. Answer that incoming call and speak — the coach will hear you and reply.'
+  if (isInMeetingCoachJoin(meeting)) {
+    return 'WAI Coach is in the Teams meeting and will speak first. After the opening line, answer the incoming Teams call from WAI Coach and speak there — the coach cannot hear replies inside the meeting itself.'
+  }
+
+  return 'WAI Coach is calling you in Teams. Answer that incoming call and speak — the coach will hear you and reply.'
 }
 
 /** Forces the desktop Teams app to open a calendar join URL (like answering a join, not a 1:1 ring). */
@@ -87,6 +103,20 @@ export function toTeamsDesktopJoinUrl(url: string): string {
     return `msteams://${url.slice(prefix.length)}`
   }
   return url
+}
+
+/** Open the calendar meeting now. Must run in the click handler so the browser does not block it. */
+export function openTeamsMeetingWindow(meeting: {
+  joinUrl?: string | null
+  hasTeamsMeeting?: boolean
+}): boolean {
+  const teamsUrl = resolveNativeTeamsJoinUrl(meeting) ?? resolveMeetingJoinUrl(meeting)
+  if (!teamsUrl) {
+    return false
+  }
+
+  window.open(toTeamsDesktopJoinUrl(teamsUrl), '_blank', 'noopener,noreferrer')
+  return true
 }
 
 export function resolveMeetingJoinUrl(meeting: {

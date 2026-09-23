@@ -12,6 +12,7 @@ public sealed class Worker : BackgroundService
     private readonly LiveTurnLoop _turns;
     private readonly LiveConversationHost _conversation;
     private readonly LiveJoinQueue _joins;
+    private readonly TeamsMediaHostValidator _hostValidator;
     private readonly TeamsMediaOptions _options;
     private readonly AzureSpeechOptions _speech;
     private readonly ILogger<Worker> _logger;
@@ -23,6 +24,7 @@ public sealed class Worker : BackgroundService
         LiveTurnLoop turns,
         LiveConversationHost conversation,
         LiveJoinQueue joins,
+        TeamsMediaHostValidator hostValidator,
         IOptions<TeamsMediaOptions> options,
         IOptions<AzureSpeechOptions> speech,
         ILogger<Worker> logger)
@@ -33,6 +35,7 @@ public sealed class Worker : BackgroundService
         _turns = turns;
         _conversation = conversation;
         _joins = joins;
+        _hostValidator = hostValidator;
         _options = options.Value;
         _speech = speech.Value;
         _logger = logger;
@@ -66,6 +69,7 @@ public sealed class Worker : BackgroundService
 
         if (_teamsCall.IsLiveMediaConfigured)
         {
+            _hostValidator.Validate();
             try
             {
                 _teamsCall.EnsureInitialized();

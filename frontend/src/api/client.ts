@@ -50,8 +50,8 @@ export function getApiErrorMessage(error: unknown, fallback: string): string {
     }
 
     return (
-      axiosError.response?.data?.detail ||
       axiosError.response?.data?.message ||
+      axiosError.response?.data?.detail ||
       axiosError.response?.data?.title ||
       axiosError.message ||
       fallback

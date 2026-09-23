@@ -24,7 +24,7 @@ import {
 } from '@mui/material'
 import { useNavigate } from 'react-router-dom'
 import { getApiErrorMessage } from '../../api/client'
-import { copyText, isLiveWorkerJoin, joinLiveStatusMessage, meetingCanViewFeedback, resolveMeetingJoinUrl, resolveNativeTeamsJoinUrl, toTeamsDesktopJoinUrl } from '../../utils/appRoutes'
+import { copyText, isLiveWorkerJoin, joinLiveStatusMessage, meetingCanViewFeedback, openTeamsMeetingWindow, resolveMeetingJoinUrl } from '../../utils/appRoutes'
 import {
   createMeetingSchedule,
   getAdminParticipants,
@@ -155,17 +155,13 @@ export default function MeetingsPage() {
     }
   }
 
-  async function handleJoinLive(id: string) {
+  async function handleJoinLive(row: MeetingSchedule) {
+    if (openTeamsMeetingWindow(row)) {
+      showToast('Teams is opening. Join that meeting, then wait while WAI Coach enters with live audio.', 'info')
+    }
     try {
-      const updated = await joinMeetingLive(id)
+      const updated = await joinMeetingLive(row.id)
       await load()
-      if (isLiveWorkerJoin(updated)) {
-        const teamsUrl = resolveNativeTeamsJoinUrl(updated) ?? resolveMeetingJoinUrl(updated)
-        if (teamsUrl) {
-          await new Promise((resolve) => window.setTimeout(resolve, 2500))
-          window.open(toTeamsDesktopJoinUrl(teamsUrl), '_blank', 'noopener,noreferrer')
-        }
-      }
       showToast(joinLiveStatusMessage(updated), 'success')
     } catch (err) {
       showToast(getApiErrorMessage(err, 'Unable to start live join.'), 'error')
@@ -271,7 +267,7 @@ export default function MeetingsPage() {
                           </Button>
                         )}
                         {row.status !== 'Completed' && (
-                          <Button size="small" onClick={() => void handleJoinLive(row.id)}>
+                          <Button size="small" onClick={() => void handleJoinLive(row)}>
                             Join live (meeting two-way)
                           </Button>
                         )}

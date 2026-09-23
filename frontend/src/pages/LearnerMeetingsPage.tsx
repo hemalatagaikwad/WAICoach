@@ -17,7 +17,7 @@ import {
 import { Link as RouterLink, useNavigate } from 'react-router-dom'
 import { getApiErrorMessage } from '../api/client'
 import { completeMeeting, getMyMeetings, joinMeetingLive } from '../api/waiCoachApi'
-import { isLiveWorkerJoin, joinLiveStatusMessage, meetingCanViewFeedback, meetingJoinPath, resolveMeetingJoinUrl, resolveNativeTeamsJoinUrl, toTeamsDesktopJoinUrl } from '../utils/appRoutes'
+import { isInMeetingCoachJoin, joinLiveStatusMessage, meetingCanViewFeedback, meetingJoinPath, openTeamsMeetingWindow, resolveMeetingJoinUrl } from '../utils/appRoutes'
 import type { MeetingSchedule } from '../types'
 
 export default function LearnerMeetingsPage() {
@@ -47,7 +47,7 @@ export default function LearnerMeetingsPage() {
   }, [load])
 
   const liveMeetingIds = items
-    .filter((row) => row.status !== 'Completed' && isLiveWorkerJoin(row))
+    .filter((row) => row.status !== 'Completed' && isInMeetingCoachJoin(row))
     .map((row) => row.id)
     .join(',')
 
@@ -79,19 +79,16 @@ export default function LearnerMeetingsPage() {
     }
   }, [liveMeetingIds, navigate])
 
-  async function handleJoinLive(id: string) {
-    setBusyId(id)
+  async function handleJoinLive(row: MeetingSchedule) {
+    setBusyId(row.id)
     setHint(null)
+    setError(null)
+    if (openTeamsMeetingWindow(row)) {
+      setHint('Teams is opening. Join that meeting, then wait while WAI Coach enters with live audio.')
+    }
     try {
-      const updated = await joinMeetingLive(id)
+      const updated = await joinMeetingLive(row.id)
       await load()
-      if (isLiveWorkerJoin(updated)) {
-        const teamsUrl = resolveNativeTeamsJoinUrl(updated) ?? resolveMeetingJoinUrl(updated)
-        if (teamsUrl) {
-          await new Promise((resolve) => window.setTimeout(resolve, 2500))
-          window.open(toTeamsDesktopJoinUrl(teamsUrl), '_blank', 'noopener,noreferrer')
-        }
-      }
       setHint(joinLiveStatusMessage(updated))
     } catch (err) {
       setError(getApiErrorMessage(err, 'Unable to start live join.'))
@@ -173,7 +170,7 @@ export default function LearnerMeetingsPage() {
                           <Button
                             size="small"
                             disabled={busyId === row.id}
-                            onClick={() => void handleJoinLive(row.id)}
+                            onClick={() => void handleJoinLive(row)}
                           >
                             Join live
                           </Button>
