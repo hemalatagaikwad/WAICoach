@@ -2,7 +2,6 @@ using System.Net.Http.Headers;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using WaiCoach.Api.Options;
-using WaiCoach.Api.Services;
 
 namespace WaiCoach.Api.Controllers;
 
@@ -40,19 +39,9 @@ public class DiagnosticsController : ControllerBase
             return BadRequest(new { message = "AzureOpenAI ApiKey/Endpoint are not configured." });
         }
 
-        if (LlmRequestFactory.UsesAzureV1Endpoint(_azure))
-        {
-            var endpoint = _azure.Endpoint.TrimEnd('/');
-            return Ok(new
-            {
-                configuredModel = _azure.Model,
-                apiStyle = "azure-openai-v1",
-                chatCompletionsUrl = $"{endpoint}/chat/completions",
-                message = "Foundry v1 endpoint: deployment/model name is sent in the JSON body, not the URL path."
-            });
-        }
-
-        var resourceRoot = _azure.Endpoint.TrimEnd('/').TrimEnd('/');
+        var resourceRoot = _azure.Endpoint.TrimEnd('/')
+            .Replace("/openai/v1", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .TrimEnd('/');
         var apiVersion = string.IsNullOrWhiteSpace(_azure.ApiVersion) ? "2024-08-01-preview" : _azure.ApiVersion;
         var url = $"{resourceRoot}/openai/deployments?api-version={apiVersion}";
 

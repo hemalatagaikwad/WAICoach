@@ -127,26 +127,11 @@ public sealed class LiveConversationHost : ILiveConversation
 
         try
         {
-            if (_boundMeetingId != Guid.Empty)
-            {
-                await _api.CompleteMeetingAsync(_boundMeetingId, cancellationToken);
-            }
-            else
-            {
-                await _api.CompleteSessionAsync(_sessionId, cancellationToken);
-            }
-
-            var stored = await _api.GetFeedbackAsync(_sessionId, cancellationToken);
-            if (stored is null)
-            {
-                _logger.LogWarning(
-                    "Meeting/session completed for {SessionId} but GET /feedback returned nothing. The learner may not have spoken.",
-                    _sessionId);
-                return;
-            }
+            var feedback = await _api.CompleteSessionAsync(_sessionId, cancellationToken);
+            var stored = await _api.GetFeedbackAsync(_sessionId, cancellationToken) ?? feedback;
 
             _logger.LogInformation(
-                "Feedback saved for session {SessionId}: score {Score}, sentiment {Sentiment}. Open /feedback/{FeedbackPath}",
+                "Phase 10 feedback saved for session {SessionId}: score {Score}, sentiment {Sentiment}. Open /feedback/{FeedbackPath}",
                 stored.SessionId,
                 stored.OverallScore,
                 stored.CustomerSentiment,
@@ -154,21 +139,23 @@ public sealed class LiveConversationHost : ILiveConversation
 
             foreach (var strength in stored.Strengths.Take(3))
             {
-                _logger.LogInformation("Strength: {Strength}", strength);
+                _logger.LogInformation("Phase 10 strength: {Strength}", strength);
             }
 
             foreach (var improvement in stored.Improvements.Take(3))
             {
-                _logger.LogInformation("Improvement: {Improvement}", improvement);
+                _logger.LogInformation("Phase 10 improvement: {Improvement}", improvement);
             }
         }
         catch (Exception ex)
         {
             _logger.LogWarning(
                 ex,
-                "Complete/feedback failed for session {SessionId}. The meeting may stay InProgress until End & get feedback is used.",
+                "Session complete/feedback failed for {SessionId}. Completing the meeting so the UI does not stay InProgress.",
                 _sessionId);
         }
+
+        await TryCompleteMeetingAsync(cancellationToken);
     }
 
     private async Task TryCompleteMeetingAsync(CancellationToken cancellationToken)

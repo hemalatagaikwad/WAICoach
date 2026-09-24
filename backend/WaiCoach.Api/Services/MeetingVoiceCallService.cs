@@ -722,12 +722,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
 
         var session = meeting.PracticeSession;
         WaiCoach.Api.DTOs.FeedbackDto? generatedFeedback = null;
-        var hasLearnerUtterance = session is not null
-            && (PracticeSessionService.HasLearnerUtterance(session.Messages)
-                || await db.ConversationMessages.AnyAsync(
-                    m => m.SessionId == session.Id && m.SenderType == "User",
-                    cancellationToken));
-        if (session is not null && session.Feedback is null && hasLearnerUtterance)
+        if (session is not null && session.Feedback is null && PracticeSessionService.HasLearnerUtterance(session.Messages))
         {
             try
             {
