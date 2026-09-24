@@ -267,13 +267,17 @@ export default function JoinMeetingPage() {
       {completed ? (
         <Paper sx={{ p: 3 }}>
           <Typography gutterBottom>This meeting has already ended.</Typography>
-          {meeting.sessionId ? (
+          {meetingCanViewFeedback(meeting) ? (
             <Button
               variant="contained"
               onClick={() => navigate(feedbackPath(meeting.sessionId!, inTeams))}
             >
               View feedback
             </Button>
+          ) : meeting.sessionId ? (
+            <Alert severity="info">
+              No feedback yet. Speak at least once in the meeting, then use End &amp; get feedback.
+            </Alert>
           ) : null}
         </Paper>
       ) : (

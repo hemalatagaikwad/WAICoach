@@ -8,6 +8,13 @@ internal static class LlmRequestFactory
     public static bool IsAzureConfigured(AzureOpenAIOptions azure)
         => !string.IsNullOrWhiteSpace(azure.ApiKey) && !string.IsNullOrWhiteSpace(azure.Endpoint);
 
+    /// <summary>
+    /// Admin-provided endpoints like https://resource.openai.azure.com/openai/v1 use the
+    /// Foundry v1 chat API (model in JSON body), not /openai/deployments/{name}/...
+    /// </summary>
+    public static bool UsesAzureV1Endpoint(AzureOpenAIOptions azure)
+        => azure.Endpoint.TrimEnd('/').EndsWith("/openai/v1", StringComparison.OrdinalIgnoreCase);
+
     public static void EnsureConfigured(AzureOpenAIOptions azure, OpenRouterOptions openRouter)
     {
         if (IsAzureConfigured(azure) || !string.IsNullOrWhiteSpace(openRouter.ApiKey))
@@ -95,9 +102,12 @@ internal static class LlmRequestFactory
     private static string BuildAzureChatCompletionsUrl(AzureOpenAIOptions azure)
     {
         var endpoint = azure.Endpoint.TrimEnd('/');
-        var resourceRoot = endpoint
-            .Replace("/openai/v1", string.Empty, StringComparison.OrdinalIgnoreCase)
-            .TrimEnd('/');
+        if (UsesAzureV1Endpoint(azure))
+        {
+            return $"{endpoint}/chat/completions";
+        }
+
+        var resourceRoot = endpoint.TrimEnd('/');
         var apiVersion = string.IsNullOrWhiteSpace(azure.ApiVersion) ? "2024-08-01-preview" : azure.ApiVersion;
         return $"{resourceRoot}/openai/deployments/{Uri.EscapeDataString(azure.Model)}/chat/completions?api-version={apiVersion}";
     }

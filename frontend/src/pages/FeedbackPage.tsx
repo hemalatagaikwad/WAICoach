@@ -3,7 +3,7 @@ import { Alert, Box, Button, CircularProgress, Stack, Typography } from '@mui/ma
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import axios from 'axios'
 import { getApiErrorMessage } from '../api/client'
-import { getFeedback } from '../api/waiCoachApi'
+import { completeSession, getFeedback } from '../api/waiCoachApi'
 import type { Feedback } from '../types'
 import FeedbackSummary from '../components/FeedbackSummary'
 import GoldenRulesScorecard from '../components/GoldenRulesScorecard'
@@ -16,6 +16,7 @@ export default function FeedbackPage() {
   const inTeams = isTeamsPath(location.pathname)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [loading, setLoading] = useState(true)
+  const [generating, setGenerating] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -24,7 +25,7 @@ export default function FeedbackPage() {
     async function load() {
       if (!sessionId) return
       let lastError: unknown
-      for (let attempt = 0; attempt < 15 && active; attempt++) {
+      for (let attempt = 0; attempt < 8 && active; attempt++) {
         try {
           const data = await getFeedback(sessionId)
           if (active) {
@@ -42,6 +43,26 @@ export default function FeedbackPage() {
           await new Promise((resolve) => window.setTimeout(resolve, 2000))
         }
       }
+
+      if (!active) return
+
+      try {
+        setGenerating(true)
+        const generated = await completeSession(sessionId)
+        if (active) {
+          setFeedback(generated)
+          setError(null)
+          setLoading(false)
+        }
+        return
+      } catch (err) {
+        lastError = err
+      } finally {
+        if (active) {
+          setGenerating(false)
+        }
+      }
+
       if (active) {
         setError(getApiErrorMessage(lastError, 'Unable to load feedback for this session.'))
         setLoading(false)
@@ -54,16 +75,44 @@ export default function FeedbackPage() {
     }
   }, [sessionId])
 
+  async function handleGenerateFeedback() {
+    if (!sessionId) return
+    setGenerating(true)
+    setError(null)
+    try {
+      const generated = await completeSession(sessionId)
+      setFeedback(generated)
+    } catch (err) {
+      setError(getApiErrorMessage(err, 'Unable to generate feedback for this session.'))
+    } finally {
+      setGenerating(false)
+    }
+  }
+
   if (loading) {
     return (
-      <Box display="flex" justifyContent="center" py={6}>
+      <Box display="flex" flexDirection="column" alignItems="center" py={6} gap={2}>
         <CircularProgress />
+        <Typography color="text.secondary">
+          {generating ? 'Generating feedback from your conversation…' : 'Loading feedback…'}
+        </Typography>
       </Box>
     )
   }
 
   if (!feedback) {
-    return <Alert severity="error">{error ?? 'Feedback not found.'}</Alert>
+    return (
+      <Stack spacing={2}>
+        <Alert severity="error">{error ?? 'Feedback not found for this session.'}</Alert>
+        <Typography color="text.secondary">
+          Feedback is created when the meeting ends and you spoke at least once. If the call ended
+          abruptly, try generating it now.
+        </Typography>
+        <Button variant="contained" disabled={generating} onClick={() => void handleGenerateFeedback()}>
+          {generating ? 'Generating…' : 'Generate feedback now'}
+        </Button>
+      </Stack>
+    )
   }
 
   return (

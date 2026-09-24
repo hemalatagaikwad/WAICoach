@@ -21,13 +21,11 @@ public class MeetingCallJoinWorker : BackgroundService
             {
                 using var scope = _scopeFactory.CreateScope();
                 var calls = scope.ServiceProvider.GetRequiredService<IMeetingVoiceCallService>();
-                if (calls.IsEnabled)
-                {
-                    await calls.TryConnectDueMeetingsAsync(stoppingToken);
-                }
 
                 // Join live hang-up is not ACS CallDisconnected. Poll the worker so
                 // POST /complete still runs after Graph encrypts the calling payload.
+                // Calendar auto-join is intentionally not run here; the coach joins only
+                // when someone clicks Join live / Call learner / Add AI in the app.
                 await calls.TryCompleteLiveJoinsFromCallingAsync(json: null, stoppingToken);
             }
             catch (Exception ex)

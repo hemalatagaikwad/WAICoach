@@ -89,6 +89,10 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
     var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Startup");
+    var acs = scope.ServiceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<AzureCommunicationOptions>>().Value;
+    logger.LogInformation(
+        "Meeting voice: AutoJoinCalendarMeetings={AutoJoin}. The coach joins only via Join live / Call learner / Add AI in the app.",
+        acs.AutoJoinCalendarMeetings);
     var db = scope.ServiceProvider.GetRequiredService<WaiCoachDbContext>();
     try
     {

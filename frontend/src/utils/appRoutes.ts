@@ -194,10 +194,7 @@ export function meetingCanViewFeedback(meeting: {
   sessionId?: string | null
   hasFeedback?: boolean
 }): boolean {
-  return Boolean(
-    meeting.sessionId &&
-      (meeting.hasFeedback || /^completed$/i.test(meeting.status || '')),
-  )
+  return Boolean(meeting.sessionId && meeting.hasFeedback)
 }
 
 export function practiceHomePath(inTeams: boolean): string {

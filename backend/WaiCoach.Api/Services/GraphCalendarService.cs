@@ -302,9 +302,9 @@ public class GraphCalendarService : IGraphCalendarService
 
         var bodyHtml =
             $"<p>{System.Net.WebUtility.HtmlEncode(description)}</p>" +
-            "<p><b>Join the Microsoft Teams meeting</b> at the scheduled time. " +
-            "WAI Coach joins this same meeting as a participant.</p>" +
-            "<p>Open the calendar Join link. If WAI Coach is waiting in the lobby, admit it.</p>";
+            "<p><b>Join the Microsoft Teams meeting</b> at the scheduled time from your calendar.</p>" +
+            "<p>WAI Coach does <b>not</b> join automatically. After you are in the meeting, " +
+            "open WAI Coach and click <b>Join live</b>.</p>";
 
         if (!string.IsNullOrWhiteSpace(appJoinUrl))
         {
@@ -318,7 +318,7 @@ public class GraphCalendarService : IGraphCalendarService
         return new
         {
             subject = title,
-            bodyPreview = $"{description} Join the Teams meeting. WAI Coach will appear in the same meeting.",
+            bodyPreview = $"{description} Join Teams at the scheduled time, then click Join live in WAI Coach.",
             body = new
             {
                 contentType = "HTML",
