@@ -1,6 +1,6 @@
 const config = {
   openAIKey: process.env.OPENAI_API_KEY || process.env.AZURE_OPENAI_API_KEY,
-  openAIModelName: process.env.AZURE_OPENAI_MODEL || "gpt-5-mini",
+  openAIModelName: process.env.AZURE_OPENAI_MODEL || "gpt-5.4-mini",
   openAIBaseUrl: process.env.OPENAI_BASE_URL || process.env.AZURE_OPENAI_ENDPOINT,
   waiCoachApiUrl: process.env.WAI_COACH_API_URL,
   waiCoachSessionId: process.env.WAI_COACH_SESSION_ID,

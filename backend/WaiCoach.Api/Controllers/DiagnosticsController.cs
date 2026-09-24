@@ -39,11 +39,15 @@ public class DiagnosticsController : ControllerBase
             return BadRequest(new { message = "AzureOpenAI ApiKey/Endpoint are not configured." });
         }
 
-        var resourceRoot = _azure.Endpoint.TrimEnd('/')
+        var endpoint = _azure.Endpoint.TrimEnd('/');
+        var usesV1 = endpoint.EndsWith("/openai/v1", StringComparison.OrdinalIgnoreCase);
+        var resourceRoot = endpoint
             .Replace("/openai/v1", string.Empty, StringComparison.OrdinalIgnoreCase)
             .TrimEnd('/');
         var apiVersion = string.IsNullOrWhiteSpace(_azure.ApiVersion) ? "2024-08-01-preview" : _azure.ApiVersion;
-        var url = $"{resourceRoot}/openai/deployments?api-version={apiVersion}";
+        var url = usesV1
+            ? $"{endpoint}/models"
+            : $"{resourceRoot}/openai/deployments?api-version={apiVersion}";
 
         var client = _httpClientFactory.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
@@ -56,9 +60,13 @@ public class DiagnosticsController : ControllerBase
         return StatusCode((int)response.StatusCode, new
         {
             configuredModel = _azure.Model,
+            endpointStyle = usesV1 ? "openai/v1" : "classic-deployments",
             requestedUrl = url,
             azureStatus = (int)response.StatusCode,
-            azureBody = body
+            azureBody = body,
+            hint = usesV1
+                ? "Deploy a chat model in Azure AI Foundry, then set AzureOpenAI:Model to that deployment name."
+                : "Set AzureOpenAI:Model to one of the deployment names returned below."
         });
     }
 }
