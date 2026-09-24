@@ -200,14 +200,25 @@ public sealed class LiveConversationHost : ILiveConversation
             {
                 _sessionId = existing;
                 _logger.LogInformation(
-                    "Reusing meeting {MeetingId} session {SessionId}",
+                    "Phase 9 reusing meeting {MeetingId} session {SessionId}",
                     meeting.Id,
                     _sessionId);
                 return _sessionId;
             }
 
-            throw new InvalidOperationException(
-                $"Meeting {meetingId} has no practice session yet. Click Join live in the app first; the worker does not start meetings on its own.");
+            var live = await _api.JoinLiveAsync(meetingId, cancellationToken);
+            if (live.SessionId is null || live.SessionId == Guid.Empty)
+            {
+                throw new InvalidOperationException(
+                    $"join-live for meeting {meetingId} did not return a SessionId.");
+            }
+
+            _sessionId = live.SessionId.Value;
+            _logger.LogInformation(
+                "Phase 9 join-live attached session {SessionId} to meeting {MeetingId}",
+                _sessionId,
+                live.Id);
+            return _sessionId;
         }
 
         var scenarioId = _options.TestScenarioId != Guid.Empty

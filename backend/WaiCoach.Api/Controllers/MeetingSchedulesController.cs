@@ -433,13 +433,13 @@ public class MeetingSchedulesController : ControllerBase
         LiveJoinWaitResult? joinWait = null;
         if (liveReady)
         {
-            await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+            await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
             var notified = await _liveWorker.NotifyJoinAsync(meeting.Id, cancellationToken);
             if (notified)
             {
                 joinWait = await _liveWorker.WaitUntilMediaAttachedAsync(
                     meeting.Id,
-                    TimeSpan.FromSeconds(35),
+                    TimeSpan.FromSeconds(50),
                     cancellationToken);
                 liveAttached = joinWait.Attached;
             }

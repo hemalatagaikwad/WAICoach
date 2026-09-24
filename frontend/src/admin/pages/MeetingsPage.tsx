@@ -60,7 +60,6 @@ export default function MeetingsPage() {
   const [saving, setSaving] = useState(false)
   const [form, setForm] = useState(initialForm)
   const [shareMeeting, setShareMeeting] = useState<MeetingSchedule | null>(null)
-  const [joinLiveBusyId, setJoinLiveBusyId] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -157,10 +156,8 @@ export default function MeetingsPage() {
   }
 
   async function handleJoinLive(row: MeetingSchedule) {
-    if (joinLiveBusyId) return
-    setJoinLiveBusyId(row.id)
     if (openTeamsMeetingWindow(row)) {
-      showToast('Teams is opening. WAI Coach will join when you click Join live — speak in the meeting after the opening line.', 'info')
+      showToast('Teams is opening. If live audio fails, WAI Coach will ring the learner for a one-to-one call.', 'info')
     }
     try {
       const updated = await joinMeetingLive(row.id)
@@ -168,8 +165,6 @@ export default function MeetingsPage() {
       showToast(joinLiveStatusMessage(updated), 'success')
     } catch (err) {
       showToast(getApiErrorMessage(err, 'Unable to start live join.'), 'error')
-    } finally {
-      setJoinLiveBusyId(null)
     }
   }
 
@@ -272,12 +267,8 @@ export default function MeetingsPage() {
                           </Button>
                         )}
                         {row.status !== 'Completed' && (
-                          <Button
-                            size="small"
-                            disabled={joinLiveBusyId === row.id}
-                            onClick={() => void handleJoinLive(row)}
-                          >
-                            {joinLiveBusyId === row.id ? 'Joining live…' : 'Join live (meeting two-way)'}
+                          <Button size="small" onClick={() => void handleJoinLive(row)}>
+                            Join live (meeting two-way)
                           </Button>
                         )}
                         {row.status !== 'InProgress' && row.status !== 'Completed' && (

@@ -29,9 +29,8 @@ public class AzureCommunicationOptions
     /// <summary>
     /// When true, WAI Coach joins the scheduled Teams meeting around ScheduledAt so calendar Join
     /// shows the coach in the roster. Prefers the VM live-media worker; otherwise Add AI (speak-only).
-    /// Default false: the coach should join only when someone clicks Join live or opens the join link.
     /// </summary>
-    public bool AutoJoinCalendarMeetings { get; set; } = false;
+    public bool AutoJoinCalendarMeetings { get; set; } = true;
 
     public bool Enabled => !string.IsNullOrWhiteSpace(ConnectionString);
 }

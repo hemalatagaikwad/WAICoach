@@ -617,13 +617,13 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         var liveAttached = false;
         if (liveReady)
         {
-            await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+            await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
             var notified = await _liveWorker.NotifyJoinAsync(meetingId, cancellationToken);
             if (notified)
             {
                 var joinWait = await _liveWorker.WaitUntilMediaAttachedAsync(
                     meetingId,
-                    TimeSpan.FromSeconds(35),
+                    TimeSpan.FromSeconds(50),
                     cancellationToken);
                 liveAttached = joinWait.Attached;
             }
