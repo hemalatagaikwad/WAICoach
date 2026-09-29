@@ -413,12 +413,8 @@ public sealed class TeamsCallService
             var graphLogger = new GraphLogger("WaiCoach.TeamsLiveMediaWorker");
             var builder = new CommunicationsClientBuilder("WaiCoach.TeamsLiveMediaWorker", _graph.ClientId, graphLogger);
             var auth = new GraphRequestAuthProvider(_graph, _jwtValidator, graphLogger);
-            var publicIp = IPAddress.Any;
-            if (!string.IsNullOrWhiteSpace(_media.InstancePublicIpAddress)
-                && IPAddress.TryParse(_media.InstancePublicIpAddress, out var parsed))
-            {
-                publicIp = parsed;
-            }
+            const string serviceFqdn = "waicoach.resourceprojects.in";
+            var publicIp = IPAddress.Parse("20.219.33.93");
 
             var instance = new MediaPlatformInstanceSettings
             {
@@ -426,7 +422,7 @@ public sealed class TeamsCallService
                 InstanceInternalPort = _media.MediaInternalPort,
                 InstancePublicPort = _media.MediaPublicPort,
                 InstancePublicIPAddress = publicIp,
-                ServiceFqdn = _media.ServiceFqdn
+                ServiceFqdn = serviceFqdn
             };
             if (_media.MediaUdpMinPort > 0
                 && _media.MediaUdpMaxPort >= _media.MediaUdpMinPort
@@ -444,7 +440,7 @@ public sealed class TeamsCallService
             };
             _logger.LogInformation(
                 "Media platform instance FQDN={Fqdn} publicIp={PublicIp} mediaTcp={TcpPort} udpRange={UdpMin}-{UdpMax} notify={NotifyUrl}.",
-                _media.ServiceFqdn,
+                serviceFqdn,
                 publicIp,
                 _media.MediaPublicPort,
                 _media.MediaUdpMinPort,
