@@ -65,4 +65,18 @@ public interface IGraphCalendarService
         string location,
         string? accessToken,
         CancellationToken cancellationToken = default);
+
+    Task SendFeedbackEmailAsync(
+        string fromUserEmail,
+        IEnumerable<string> recipientEmails,
+        string subject,
+        string htmlBody,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> TryPostFeedbackToMeetingChatAsync(
+        string organizerUserEmail,
+        string? onlineMeetingId,
+        string? joinUrl,
+        string messageHtml,
+        CancellationToken cancellationToken = default);
 }

@@ -17,7 +17,7 @@ public class MeetingSchedulesController : ControllerBase
     private readonly IGraphCalendarService _calendarService;
     private readonly IPracticeSessionService _practiceSessionService;
     private readonly IMeetingVoiceCallService _voiceCallService;
-    private readonly ITeamsFeedbackNotifier _feedbackNotifier;
+    private readonly IPostMeetingFeedbackNotifier _feedbackNotifier;
     private readonly ILiveMediaWorkerNotifier _liveWorker;
     private readonly AppOptions _appOptions;
     private readonly ILogger<MeetingSchedulesController> _logger;
@@ -27,7 +27,7 @@ public class MeetingSchedulesController : ControllerBase
         IGraphCalendarService calendarService,
         IPracticeSessionService practiceSessionService,
         IMeetingVoiceCallService voiceCallService,
-        ITeamsFeedbackNotifier feedbackNotifier,
+        IPostMeetingFeedbackNotifier feedbackNotifier,
         ILiveMediaWorkerNotifier liveWorker,
         IOptions<AppOptions> appOptions,
         ILogger<MeetingSchedulesController> logger)
@@ -313,21 +313,24 @@ public class MeetingSchedulesController : ControllerBase
         meeting.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync(cancellationToken);
 
-        if (generatedFeedback is not null)
+        var feedbackToNotify = generatedFeedback ?? session?.Feedback?.ToDto();
+        if (feedbackToNotify is not null)
         {
             try
             {
-                var email = meeting.User?.Email;
-                if (!string.IsNullOrWhiteSpace(email))
-                {
-                    await _feedbackNotifier.SendAsync(email, generatedFeedback, cancellationToken);
-                }
+                _logger.LogInformation(
+                    "Sending post-meeting notifications for meeting {MeetingId} session {SessionId}.",
+                    meeting.Id,
+                    feedbackToNotify.SessionId);
+                await _feedbackNotifier.NotifyAsync(
+                    PostMeetingFeedbackContext.ForMeeting(meeting, feedbackToNotify),
+                    cancellationToken);
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(
                     ex,
-                    "Feedback was saved but could not be posted to Teams chat for meeting {MeetingId}",
+                    "Feedback was saved but post-meeting notifications failed for meeting {MeetingId}",
                     meeting.Id);
             }
         }

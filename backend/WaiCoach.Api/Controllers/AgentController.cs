@@ -16,15 +16,18 @@ public class AgentController : ControllerBase
 {
     private readonly WaiCoachDbContext _db;
     private readonly IPracticeSessionService _practiceSessionService;
+    private readonly IPostMeetingFeedbackNotifier _feedbackNotifier;
     private readonly ILogger<AgentController> _logger;
 
     public AgentController(
         WaiCoachDbContext db,
         IPracticeSessionService practiceSessionService,
+        IPostMeetingFeedbackNotifier feedbackNotifier,
         ILogger<AgentController> logger)
     {
         _db = db;
         _practiceSessionService = practiceSessionService;
+        _feedbackNotifier = feedbackNotifier;
         _logger = logger;
     }
 
@@ -39,6 +42,7 @@ public class AgentController : ControllerBase
     {
         var meeting = await _db.MeetingSchedules
             .Include(x => x.Scenario)
+            .Include(x => x.User)
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
 
         if (meeting is null)
@@ -94,6 +98,21 @@ public class AgentController : ControllerBase
             meeting.Status = "Completed";
             meeting.UpdatedAt = DateTime.UtcNow;
             await _db.SaveChangesAsync(cancellationToken);
+
+            try
+            {
+                await _feedbackNotifier.NotifyAsync(
+                    PostMeetingFeedbackContext.ForMeeting(meeting, feedback),
+                    cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Feedback was saved but post-meeting notifications failed for meeting {MeetingId}",
+                    id);
+            }
+
             return Ok(feedback);
         }
         catch (InvalidOperationException ex)

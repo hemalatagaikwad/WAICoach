@@ -49,6 +49,7 @@ builder.Services.AddHttpClient<ITeamsFeedbackNotifier, TeamsFeedbackNotifier>(cl
 {
     client.Timeout = TimeSpan.FromSeconds(15);
 });
+builder.Services.AddScoped<IPostMeetingFeedbackNotifier, PostMeetingFeedbackNotifier>();
 builder.Services.AddHttpClient<ILiveMediaWorkerNotifier, LiveMediaWorkerNotifier>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(30);

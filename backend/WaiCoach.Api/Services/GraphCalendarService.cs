@@ -665,6 +665,140 @@ public class GraphCalendarService : IGraphCalendarService
         return await response.Content.ReadAsByteArrayAsync(cancellationToken);
     }
 
+    public async Task SendFeedbackEmailAsync(
+        string fromUserEmail,
+        IEnumerable<string> recipientEmails,
+        string subject,
+        string htmlBody,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_options.Enabled)
+        {
+            throw new InvalidOperationException("Microsoft Graph integration is not enabled.");
+        }
+
+        var recipients = recipientEmails
+            .Where(e => !string.IsNullOrWhiteSpace(e))
+            .Select(e => e.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (recipients.Count == 0)
+        {
+            throw new InvalidOperationException("At least one recipient email is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(fromUserEmail))
+        {
+            throw new InvalidOperationException("FeedbackMailFromUserEmail or organizer email is required.");
+        }
+
+        var token = await RequireTokenAsync(cancellationToken);
+        var payload = new Dictionary<string, object?>
+        {
+            ["message"] = new Dictionary<string, object?>
+            {
+                ["subject"] = subject,
+                ["body"] = new Dictionary<string, object?>
+                {
+                    ["contentType"] = "HTML",
+                    ["content"] = htmlBody
+                },
+                ["toRecipients"] = recipients.Select(email => new Dictionary<string, object?>
+                {
+                    ["emailAddress"] = new Dictionary<string, object?>
+                    {
+                        ["address"] = email
+                    }
+                }).ToList()
+            },
+            ["saveToSentItems"] = true
+        };
+
+        try
+        {
+            await SendGraphAsync(
+                token,
+                HttpMethod.Post,
+                $"https://graph.microsoft.com/v1.0/users/{Uri.EscapeDataString(fromUserEmail.Trim())}/sendMail",
+                payload,
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(
+                ex,
+                "Graph sendMail failed from {FromEmail} to [{Recipients}]. " +
+                "Confirm Mail.Send application permission is granted with admin consent.",
+                fromUserEmail,
+                string.Join(", ", recipients));
+            throw;
+        }
+    }
+
+    public async Task<bool> TryPostFeedbackToMeetingChatAsync(
+        string organizerUserEmail,
+        string? onlineMeetingId,
+        string? joinUrl,
+        string messageHtml,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_options.Enabled || string.IsNullOrWhiteSpace(organizerUserEmail))
+        {
+            return false;
+        }
+
+        TeamsMeetingJoinInfo info;
+        try
+        {
+            info = await GetOnlineMeetingJoinInfoAsync(
+                organizerUserEmail,
+                onlineMeetingId,
+                joinUrl,
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Could not resolve Teams meeting for feedback chat (onlineMeetingId={HasMeetingId}, joinUrl present={HasJoinUrl}).",
+                !string.IsNullOrWhiteSpace(onlineMeetingId),
+                !string.IsNullOrWhiteSpace(joinUrl));
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(info.ThreadId))
+        {
+            _logger.LogWarning(
+                "No Teams meeting chat thread id found for feedback (onlineMeetingId present: {HasMeetingId}).",
+                !string.IsNullOrWhiteSpace(onlineMeetingId));
+            return false;
+        }
+
+        var token = await GetAccessTokenAsync(cancellationToken);
+        if (string.IsNullOrEmpty(token))
+        {
+            return false;
+        }
+
+        var chatId = Uri.EscapeDataString(info.ThreadId);
+        await SendGraphAsync(
+            token,
+            HttpMethod.Post,
+            $"https://graph.microsoft.com/v1.0/chats/{chatId}/messages",
+            new Dictionary<string, object?>
+            {
+                ["body"] = new Dictionary<string, object?>
+                {
+                    ["contentType"] = "html",
+                    ["content"] = messageHtml
+                }
+            },
+            cancellationToken);
+
+        return true;
+    }
+
     public async Task HangUpCallAsync(string callId, CancellationToken cancellationToken = default)
     {
         var token = await RequireTokenAsync(cancellationToken);

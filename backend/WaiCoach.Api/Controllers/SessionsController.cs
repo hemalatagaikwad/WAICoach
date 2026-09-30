@@ -14,14 +14,14 @@ public class SessionsController : ControllerBase
     private readonly WaiCoachDbContext _db;
     private readonly IPracticeSessionService _practiceSessionService;
     private readonly IMeetingVoiceCallService _voiceCalls;
-    private readonly ITeamsFeedbackNotifier _feedbackNotifier;
+    private readonly IPostMeetingFeedbackNotifier _feedbackNotifier;
     private readonly ILogger<SessionsController> _logger;
 
     public SessionsController(
         WaiCoachDbContext db,
         IPracticeSessionService practiceSessionService,
         IMeetingVoiceCallService voiceCalls,
-        ITeamsFeedbackNotifier feedbackNotifier,
+        IPostMeetingFeedbackNotifier feedbackNotifier,
         ILogger<SessionsController> logger)
     {
         _db = db;
@@ -173,19 +173,30 @@ public class SessionsController : ControllerBase
             var feedback = await _practiceSessionService.CompleteWithFeedbackAsync(session, cancellationToken);
             await _db.SaveChangesAsync(cancellationToken);
 
-            try
+            var linkedMeeting = await _db.MeetingSchedules
+                .AsNoTracking()
+                .AnyAsync(m => m.SessionId == session.Id, cancellationToken);
+
+            if (!linkedMeeting)
             {
-                var email = session.User?.Email;
-                if (!string.IsNullOrWhiteSpace(email))
+                try
                 {
-                    await _feedbackNotifier.SendAsync(email, feedback, cancellationToken);
+                    await _feedbackNotifier.NotifyAsync(
+                        PostMeetingFeedbackContext.ForSession(session.User, feedback),
+                        cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(
+                        ex,
+                        "Feedback was saved but post-meeting notifications failed for session {SessionId}",
+                        session.Id);
                 }
             }
-            catch (Exception ex)
+            else
             {
-                _logger.LogWarning(
-                    ex,
-                    "Feedback was saved but could not be posted to Teams chat for session {SessionId}",
+                _logger.LogInformation(
+                    "Deferring post-meeting notifications for session {SessionId} until the meeting is completed.",
                     session.Id);
             }
 

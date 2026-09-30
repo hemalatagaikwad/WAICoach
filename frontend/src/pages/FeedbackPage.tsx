@@ -56,8 +56,11 @@ export default function FeedbackPage() {
 
   if (loading) {
     return (
-      <Box display="flex" justifyContent="center" py={6}>
+      <Box display="flex" flexDirection="column" alignItems="center" gap={2} py={6}>
         <CircularProgress />
+        <Typography color="text.secondary" variant="body2">
+          Generating your feedback… A copy may also be emailed and posted to the Teams meeting chat.
+        </Typography>
       </Box>
     )
   }

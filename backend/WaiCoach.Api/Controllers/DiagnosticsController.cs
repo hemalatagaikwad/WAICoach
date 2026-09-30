@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using WaiCoach.Api.Options;
+using WaiCoach.Api.Services;
 
 namespace WaiCoach.Api.Controllers;
 
@@ -68,5 +69,62 @@ public class DiagnosticsController : ControllerBase
                 ? "Deploy a chat model in Azure AI Foundry, then set AzureOpenAI:Model to that deployment name."
                 : "Set AzureOpenAI:Model to one of the deployment names returned below."
         });
+    }
+
+    /// <summary>
+    /// Sends a test feedback email via Graph sendMail. Development only.
+    /// </summary>
+    [HttpPost("test-feedback-email")]
+    public async Task<IActionResult> TestFeedbackEmail(
+        [FromServices] IGraphCalendarService graph,
+        [FromServices] IOptions<MicrosoftGraphOptions> graphOptions,
+        [FromQuery] string? to,
+        CancellationToken cancellationToken)
+    {
+        if (!_environment.IsDevelopment())
+        {
+            return NotFound();
+        }
+
+        var options = graphOptions.Value;
+        if (!options.Enabled)
+        {
+            return BadRequest(new { message = "MicrosoftGraph:Enabled is false." });
+        }
+
+        var fromEmail = options.FeedbackMailFromUserEmail?.Trim();
+        if (string.IsNullOrWhiteSpace(fromEmail))
+        {
+            return BadRequest(new { message = "Set MicrosoftGraph:FeedbackMailFromUserEmail." });
+        }
+
+        var toEmail = string.IsNullOrWhiteSpace(to) ? fromEmail : to.Trim();
+
+        try
+        {
+            await graph.SendFeedbackEmailAsync(
+                fromEmail,
+                new[] { toEmail },
+                "WAI Coach feedback email test",
+                "<p>If you received this, Graph Mail.Send is configured correctly.</p>",
+                cancellationToken);
+
+            return Ok(new
+            {
+                sent = true,
+                from = fromEmail,
+                to = toEmail,
+                hint = "Check inbox and spam. If this fails with 403, add Mail.Send application permission and admin consent in Azure AD."
+            });
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(502, new
+            {
+                message = "Graph sendMail failed.",
+                detail = ex.Message,
+                hint = "Add Mail.Send (application) permission to the app registration and grant admin consent."
+            });
+        }
     }
 }

@@ -36,4 +36,16 @@ public class MicrosoftGraphOptions
 
     /// <summary>Default length of scheduled Teams calendar meetings, in minutes.</summary>
     public int DefaultMeetingDurationMinutes { get; set; } = 15;
+
+    /// <summary>Send post-meeting feedback summary email via Graph sendMail.</summary>
+    public bool SendFeedbackEmail { get; set; } = true;
+
+    /// <summary>Post a feedback link into the Teams meeting chat after the session ends.</summary>
+    public bool PostFeedbackToMeetingChat { get; set; } = true;
+
+    /// <summary>
+    /// Mailbox Graph sends feedback email from. Falls back to the meeting learner email when empty.
+    /// Requires Mail.Send application permission.
+    /// </summary>
+    public string FeedbackMailFromUserEmail { get; set; } = string.Empty;
 }
