@@ -33,4 +33,7 @@ public class MicrosoftGraphOptions
 
     /// <summary>Silence that ends a turn once the learner has started talking.</summary>
     public int EndSilenceSeconds { get; set; } = 1;
+
+    /// <summary>Default length of scheduled Teams calendar meetings, in minutes.</summary>
+    public int DefaultMeetingDurationMinutes { get; set; } = 15;
 }

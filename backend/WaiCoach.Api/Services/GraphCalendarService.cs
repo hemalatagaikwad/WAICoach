@@ -283,13 +283,14 @@ public class GraphCalendarService : IGraphCalendarService
         }
     }
 
-    private static object BuildCalendarEvent(
+    private object BuildCalendarEvent(
         string title,
         string description,
         DateTime scheduledAt,
         string? attendeeEmail,
         string? appJoinUrl)
     {
+        var durationMinutes = Math.Clamp(_options.DefaultMeetingDurationMinutes, 1, 480);
         var attendees = new List<object>();
         if (!string.IsNullOrEmpty(attendeeEmail))
         {
@@ -335,7 +336,7 @@ public class GraphCalendarService : IGraphCalendarService
             },
             end = new
             {
-                dateTime = scheduledAt.AddHours(1).ToString("o"),
+                dateTime = scheduledAt.AddMinutes(durationMinutes).ToString("o"),
                 timeZone = "UTC"
             },
             attendees,
