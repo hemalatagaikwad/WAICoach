@@ -120,6 +120,8 @@ public class AdminScenarioDto
     public int? DurationMinutes { get; set; }
     public string Status { get; set; } = "Active";
     public string CommunicationStyle { get; set; } = string.Empty;
+    public string PersonaGender { get; set; } = "Neutral";
+    public string? VoiceName { get; set; }
     public Guid? PersonaId { get; set; }
     public Guid? RubricId { get; set; }
     public Guid? KnowledgeBaseId { get; set; }
@@ -161,6 +163,12 @@ public class UpsertScenarioRequest
 
     [MaxLength(500)]
     public string CommunicationStyle { get; set; } = string.Empty;
+
+    [MaxLength(20)]
+    public string PersonaGender { get; set; } = "Neutral";
+
+    [MaxLength(100)]
+    public string? VoiceName { get; set; }
 
     public Guid? PersonaId { get; set; }
     public Guid? RubricId { get; set; }

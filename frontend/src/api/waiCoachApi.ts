@@ -115,9 +115,10 @@ export async function speechToText(audioBlob: Blob, fileName = 'speech.wav'): Pr
   return data.text
 }
 
-export async function textToSpeech(text: string): Promise<TextToSpeechResponse> {
+export async function textToSpeech(text: string, voiceName?: string): Promise<TextToSpeechResponse> {
   const { data } = await apiClient.post<TextToSpeechResponse>('/api/voice/text-to-speech', {
     text,
+    voiceName: voiceName || undefined,
   })
   return data
 }

@@ -17,6 +17,7 @@ public sealed class LiveConversationHost : ILiveConversation
     private readonly ILogger<LiveConversationHost> _logger;
     private Guid _sessionId;
     private Guid _boundMeetingId;
+    private string? _customerVoiceName;
 
     public LiveConversationHost(
         WaiCoachApiClient api,
@@ -30,10 +31,13 @@ public sealed class LiveConversationHost : ILiveConversation
 
     public Guid SessionId => _sessionId;
 
+    public string? CustomerVoiceName => _customerVoiceName;
+
     public void BindToMeeting(Guid meetingId)
     {
         _boundMeetingId = meetingId;
         _sessionId = Guid.Empty;
+        _customerVoiceName = null;
     }
 
     public async Task AttachExistingMeetingSessionAsync(
@@ -50,6 +54,8 @@ public sealed class LiveConversationHost : ILiveConversation
                 _sessionId,
                 meetingId);
         }
+
+        await LoadCustomerVoiceAsync(cancellationToken);
     }
 
     public async Task<ConversationTurnResult?> ReplyToTranscriptAsync(
@@ -63,6 +69,7 @@ public sealed class LiveConversationHost : ILiveConversation
         }
 
         var sessionId = await EnsureSessionAsync(cancellationToken);
+        await LoadCustomerVoiceAsync(cancellationToken);
         var turn = await _api.SendLearnerMessageAsync(sessionId, transcript.Trim(), cancellationToken);
         _logger.LogInformation(
             "Conversation AI reply for session {SessionId} ({Length} chars).",
@@ -173,6 +180,26 @@ public sealed class LiveConversationHost : ILiveConversation
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Could not mark meeting {MeetingId} completed.", _boundMeetingId);
+        }
+    }
+
+    private async Task LoadCustomerVoiceAsync(CancellationToken cancellationToken)
+    {
+        if (_sessionId == Guid.Empty)
+        {
+            return;
+        }
+
+        var snapshot = await _api.GetSessionAsync(_sessionId, cancellationToken);
+        var voice = snapshot?.Scenario?.CustomerVoiceName
+            ?? snapshot?.Scenario?.VoiceName;
+        if (!string.IsNullOrWhiteSpace(voice))
+        {
+            _customerVoiceName = voice.Trim();
+            _logger.LogInformation(
+                "Using customer voice {VoiceName} for session {SessionId}.",
+                _customerVoiceName,
+                _sessionId);
         }
     }
 

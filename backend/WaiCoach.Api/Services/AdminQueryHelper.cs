@@ -99,6 +99,8 @@ public static class AdminQueryHelper
             DurationMinutes = scenario.DurationMinutes,
             Status = scenario.Status,
             CommunicationStyle = scenario.CommunicationStyle,
+            PersonaGender = scenario.PersonaGender,
+            VoiceName = scenario.VoiceName,
             PersonaId = scenario.PersonaId,
             RubricId = scenario.RubricId,
             KnowledgeBaseId = scenario.KnowledgeBaseId

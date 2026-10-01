@@ -11,7 +11,10 @@ public static class MappingExtensions
         PropertyNameCaseInsensitive = true
     };
 
-    public static ScenarioDto ToDto(this Scenario scenario)
+    public static ScenarioDto ToDto(
+        this Scenario scenario,
+        Persona? persona = null,
+        string? customerVoiceName = null)
     {
         var goldenRules = JsonSerializer.Deserialize<List<string>>(scenario.GoldenRules, JsonOptions)
                           ?? new List<string>();
@@ -26,6 +29,9 @@ public static class MappingExtensions
             PersonaName = scenario.PersonaName,
             PersonaRole = scenario.PersonaRole,
             PersonaDescription = scenario.PersonaDescription,
+            PersonaGender = scenario.PersonaGender,
+            VoiceName = scenario.VoiceName,
+            CustomerVoiceName = customerVoiceName ?? scenario.VoiceName ?? string.Empty,
             GoldenRules = goldenRules
         };
     }
@@ -38,7 +44,10 @@ public static class MappingExtensions
         CreatedAt = message.CreatedAt
     };
 
-    public static SessionDto ToDto(this PracticeSession session, bool includeMessages = true) => new()
+    public static SessionDto ToDto(
+        this PracticeSession session,
+        bool includeMessages = true,
+        string? customerVoiceName = null) => new()
     {
         Id = session.Id,
         UserId = session.UserId,
@@ -46,7 +55,7 @@ public static class MappingExtensions
         StartedAt = session.StartedAt,
         EndedAt = session.EndedAt,
         Status = session.Status,
-        Scenario = session.Scenario?.ToDto(),
+        Scenario = session.Scenario?.ToDto(session.Scenario.Persona, customerVoiceName),
         Messages = includeMessages
             ? session.Messages.OrderBy(m => m.CreatedAt).Select(m => m.ToDto()).ToList()
             : new List<MessageDto>()

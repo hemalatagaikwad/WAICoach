@@ -115,7 +115,8 @@ public sealed class LiveTurnLoop
             return;
         }
 
-        var pcm = await _tts.SynthesizePcmAsync(opening, cancellationToken).ConfigureAwait(false);
+        var pcm = await _tts.SynthesizePcmAsync(opening, cancellationToken, _conversation.CustomerVoiceName)
+            .ConfigureAwait(false);
         if (pcm is not { Length: > 0 })
         {
             return;
@@ -137,7 +138,8 @@ public sealed class LiveTurnLoop
                 return;
             }
 
-            var pcm = await _tts.SynthesizePcmAsync(turn.AiText, cancellationToken).ConfigureAwait(false);
+            var pcm = await _tts.SynthesizePcmAsync(turn.AiText, cancellationToken, _conversation.CustomerVoiceName)
+                .ConfigureAwait(false);
             if (pcm is not { Length: > 0 })
             {
                 return;

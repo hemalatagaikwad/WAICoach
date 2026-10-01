@@ -17,6 +17,7 @@ import type {
   RubricMaster,
   UpsertRubricRequest,
   DifficultyMaster,
+  CustomerVoiceCatalog,
   MeetingSchedule,
   ScheduleMeetingRequest,
 } from '../types'
@@ -355,5 +356,10 @@ export async function deleteAdminRubric(id: string): Promise<{ softDeleted?: boo
 
 export async function getAdminDifficulties(): Promise<DifficultyMaster[]> {
   const { data } = await apiClient.get<DifficultyMaster[]>('/api/admin/difficulties')
+  return data
+}
+
+export async function getAdminVoiceCatalog(): Promise<CustomerVoiceCatalog> {
+  const { data } = await apiClient.get<CustomerVoiceCatalog>('/api/admin/voices')
   return data
 }

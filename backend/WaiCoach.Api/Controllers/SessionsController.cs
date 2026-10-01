@@ -15,6 +15,7 @@ public class SessionsController : ControllerBase
     private readonly IPracticeSessionService _practiceSessionService;
     private readonly IMeetingVoiceCallService _voiceCalls;
     private readonly IPostMeetingFeedbackNotifier _feedbackNotifier;
+    private readonly IScenarioVoiceResolver _voiceResolver;
     private readonly ILogger<SessionsController> _logger;
 
     public SessionsController(
@@ -22,12 +23,14 @@ public class SessionsController : ControllerBase
         IPracticeSessionService practiceSessionService,
         IMeetingVoiceCallService voiceCalls,
         IPostMeetingFeedbackNotifier feedbackNotifier,
+        IScenarioVoiceResolver voiceResolver,
         ILogger<SessionsController> logger)
     {
         _db = db;
         _practiceSessionService = practiceSessionService;
         _voiceCalls = voiceCalls;
         _feedbackNotifier = feedbackNotifier;
+        _voiceResolver = voiceResolver;
         _logger = logger;
     }
 
@@ -70,7 +73,8 @@ public class SessionsController : ControllerBase
         await _db.SaveChangesAsync(cancellationToken);
 
         session.Scenario = scenario;
-        return CreatedAtAction(nameof(GetSession), new { id = session.Id }, session.ToDto());
+        var voice = _voiceResolver.Resolve(scenario);
+        return CreatedAtAction(nameof(GetSession), new { id = session.Id }, session.ToDto(customerVoiceName: voice));
     }
 
     [HttpGet("{id:guid}")]
@@ -78,7 +82,8 @@ public class SessionsController : ControllerBase
     {
         var session = await _db.PracticeSessions
             .AsNoTracking()
-            .Include(s => s.Scenario)
+            .Include(s => s.Scenario!)
+                .ThenInclude(sc => sc.Persona)
             .Include(s => s.Messages)
             .FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
 
@@ -87,7 +92,10 @@ public class SessionsController : ControllerBase
             return NotFound(new { message = "Session not found." });
         }
 
-        return Ok(session.ToDto());
+        var voice = session.Scenario is null
+            ? null
+            : _voiceResolver.Resolve(session.Scenario, session.Scenario.Persona);
+        return Ok(session.ToDto(customerVoiceName: voice));
     }
 
     [HttpPost("{id:guid}/messages")]

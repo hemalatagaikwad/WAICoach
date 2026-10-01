@@ -17,6 +17,10 @@ public class Scenario
     /// <summary>Active or Inactive.</summary>
     public string Status { get; set; } = "Active";
     public string CommunicationStyle { get; set; } = string.Empty;
+    /// <summary>Male, Female, or Neutral — customer voice gender for this scenario.</summary>
+    public string PersonaGender { get; set; } = "Neutral";
+    /// <summary>Optional Azure Speech voice override for the customer persona.</summary>
+    public string? VoiceName { get; set; }
     public Guid? PersonaId { get; set; }
     public Guid? RubricId { get; set; }
     public Guid? KnowledgeBaseId { get; set; }

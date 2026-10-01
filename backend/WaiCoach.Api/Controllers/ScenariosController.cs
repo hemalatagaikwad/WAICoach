@@ -11,10 +11,12 @@ namespace WaiCoach.Api.Controllers;
 public class ScenariosController : ControllerBase
 {
     private readonly WaiCoachDbContext _db;
+    private readonly IScenarioVoiceResolver _voiceResolver;
 
-    public ScenariosController(WaiCoachDbContext db)
+    public ScenariosController(WaiCoachDbContext db, IScenarioVoiceResolver voiceResolver)
     {
         _db = db;
+        _voiceResolver = voiceResolver;
     }
 
     [HttpGet]
@@ -22,9 +24,10 @@ public class ScenariosController : ControllerBase
     {
         var scenarios = await _db.Scenarios
             .AsNoTracking()
+            .Include(s => s.Persona)
             .OrderBy(s => s.Name)
             .ToListAsync(cancellationToken);
 
-        return Ok(scenarios.Select(s => s.ToDto()));
+        return Ok(scenarios.Select(s => s.ToDto(s.Persona, _voiceResolver.Resolve(s, s.Persona))));
     }
 }

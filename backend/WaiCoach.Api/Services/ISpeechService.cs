@@ -17,10 +17,12 @@ public interface ISpeechService
     /// </summary>
     Task<byte[]> TextToSpeechAsync(
         string text,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        string? voiceName = null);
 
     /// <summary>WAV PCM 16 kHz 16-bit mono for Graph playPrompt.</summary>
     Task<byte[]> TextToSpeechWavAsync(
         string text,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        string? voiceName = null);
 }

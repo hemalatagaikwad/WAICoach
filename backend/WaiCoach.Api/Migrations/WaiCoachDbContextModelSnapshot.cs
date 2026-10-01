@@ -287,6 +287,13 @@ namespace WaiCoach.Api.Migrations
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
 
+                    b.Property<string>("Gender")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("Neutral");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit");
 
@@ -303,6 +310,10 @@ namespace WaiCoach.Api.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<string>("VoiceName")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("RoleId");
@@ -315,10 +326,12 @@ namespace WaiCoach.Api.Migrations
                             Id = new Guid("55555555-5555-5555-5555-555555555555"),
                             CommunicationStyle = "Supportive, professional, patient",
                             Description = "Supportive, professional, and patient. Cautiously optimistic after a poor prior vendor experience.",
+                            Gender = "Male",
                             IsActive = true,
                             Name = "John Smith",
                             RoleId = new Guid("44444444-4444-4444-4444-444444444444"),
-                            Title = "VP of Technology"
+                            Title = "VP of Technology",
+                            VoiceName = "en-US-GuyNeural"
                         });
                 });
 
@@ -481,6 +494,13 @@ namespace WaiCoach.Api.Migrations
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
 
+                    b.Property<string>("PersonaGender")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("Neutral");
+
                     b.Property<Guid?>("PersonaId")
                         .HasColumnType("uniqueidentifier");
 
@@ -513,6 +533,10 @@ namespace WaiCoach.Api.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("VoiceName")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("KnowledgeBaseId");
@@ -534,13 +558,15 @@ namespace WaiCoach.Api.Migrations
                             Name = "Project Kickoff — First Impressions & Trust Building",
                             Objective = "Open a new engagement, address a customer's past-vendor concerns, and establish a credible tone.",
                             PersonaDescription = "Supportive, professional, and patient. Cautiously optimistic after a poor prior vendor experience.",
+                            PersonaGender = "Male",
                             PersonaId = new Guid("55555555-5555-5555-5555-555555555555"),
                             PersonaName = "John Smith",
                             PersonaRole = "VP of Technology",
                             Role = "Project Manager",
                             RubricId = new Guid("66666666-6666-6666-6666-666666666666"),
                             Status = "Active",
-                            SystemPrompt = "You are a fictional customer participating in a professional communication role-play.\r\n\r\nStay completely in character.\r\nDo not provide coaching.\r\nDo not score the employee.\r\nDo not explain the Golden Rules.\r\nRespond only as the customer.\r\nAsk realistic follow-up questions.\r\nReact to the employee's answers.\r\nThe difficulty is Green, so remain supportive and patient.\r\n\r\nYour identity:\r\n- Name: John Smith\r\n- Role: VP of Technology\r\n- Company: a fictional mid-size technology company\r\n- Personality: Supportive, professional, patient\r\n\r\nScenario context:\r\nThis is a Project Kickoff conversation. The employee is a Project Manager opening a new engagement.\r\nYou had a poor experience with a previous vendor, so you are cautiously optimistic but want reassurance.\r\nFocus on first impressions and trust building.\r\nKeep replies concise (2-5 sentences) and conversational."
+                            SystemPrompt = "You are a fictional customer participating in a professional communication role-play.\r\n\r\nStay completely in character.\r\nDo not provide coaching.\r\nDo not score the employee.\r\nDo not explain the Golden Rules.\r\nRespond only as the customer.\r\nAsk realistic follow-up questions.\r\nReact to the employee's answers.\r\nThe difficulty is Green, so remain supportive and patient.\r\n\r\nYour identity:\r\n- Name: John Smith\r\n- Role: VP of Technology\r\n- Company: a fictional mid-size technology company\r\n- Personality: Supportive, professional, patient\r\n\r\nScenario context:\r\nThis is a Project Kickoff conversation. The employee is a Project Manager opening a new engagement.\r\nYou had a poor experience with a previous vendor, so you are cautiously optimistic but want reassurance.\r\nFocus on first impressions and trust building.\r\nKeep replies concise (2-5 sentences) and conversational.",
+                            VoiceName = "en-US-GuyNeural"
                         });
                 });
 

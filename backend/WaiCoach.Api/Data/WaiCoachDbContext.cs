@@ -54,6 +54,8 @@ public class WaiCoachDbContext : DbContext
             entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
             entity.Property(e => e.Description).HasMaxLength(1000).IsRequired();
             entity.Property(e => e.CommunicationStyle).HasMaxLength(500).HasDefaultValue(string.Empty);
+            entity.Property(e => e.Gender).HasMaxLength(20).HasDefaultValue("Neutral");
+            entity.Property(e => e.VoiceName).HasMaxLength(100);
             entity.HasOne(e => e.Role)
                 .WithMany(r => r.Personas)
                 .HasForeignKey(e => e.RoleId)
@@ -86,6 +88,8 @@ public class WaiCoachDbContext : DbContext
             entity.Property(e => e.GoldenRules).IsRequired();
             entity.Property(e => e.Status).HasMaxLength(50).HasDefaultValue("Active");
             entity.Property(e => e.CommunicationStyle).HasMaxLength(500).HasDefaultValue(string.Empty);
+            entity.Property(e => e.PersonaGender).HasMaxLength(20).HasDefaultValue("Neutral");
+            entity.Property(e => e.VoiceName).HasMaxLength(100);
             entity.HasOne(e => e.Persona)
                 .WithMany()
                 .HasForeignKey(e => e.PersonaId)
@@ -225,6 +229,8 @@ public class WaiCoachDbContext : DbContext
             Title = "VP of Technology",
             Description = "Supportive, professional, and patient. Cautiously optimistic after a poor prior vendor experience.",
             CommunicationStyle = "Supportive, professional, patient",
+            Gender = "Male",
+            VoiceName = "en-US-GuyNeural",
             RoleId = roleId,
             IsActive = true
         });
@@ -307,6 +313,8 @@ public class WaiCoachDbContext : DbContext
             DurationMinutes = 20,
             Status = "Active",
             CommunicationStyle = "Supportive, professional, patient",
+            PersonaGender = "Male",
+            VoiceName = "en-US-GuyNeural",
             PersonaId = personaId,
             RubricId = rubricId
         });

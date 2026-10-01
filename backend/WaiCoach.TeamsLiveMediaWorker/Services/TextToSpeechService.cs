@@ -31,7 +31,8 @@ public sealed class TextToSpeechService : ITextToSpeechService
     public async Task SynthesizeStreamingAsync(
         string text,
         Action<byte[]> onPcmChunk,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? voiceName = null)
     {
         ArgumentNullException.ThrowIfNull(onPcmChunk);
 
@@ -48,7 +49,8 @@ public sealed class TextToSpeechService : ITextToSpeechService
 
         try
         {
-            await SynthesizeWithPushStreamAsync(text.Trim(), onPcmChunk, cancellationToken).ConfigureAwait(false);
+            await SynthesizeWithPushStreamAsync(text.Trim(), onPcmChunk, cancellationToken, voiceName)
+                .ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -57,7 +59,7 @@ public sealed class TextToSpeechService : ITextToSpeechService
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Streaming TTS failed; falling back to buffered synthesis.");
-            var pcm = await SynthesizePcmAsync(text, cancellationToken).ConfigureAwait(false);
+            var pcm = await SynthesizePcmAsync(text, cancellationToken, voiceName).ConfigureAwait(false);
             if (pcm is { Length: > 0 })
             {
                 onPcmChunk(pcm);
@@ -65,7 +67,10 @@ public sealed class TextToSpeechService : ITextToSpeechService
         }
     }
 
-    public async Task<byte[]?> SynthesizePcmAsync(string text, CancellationToken cancellationToken = default)
+    public async Task<byte[]?> SynthesizePcmAsync(
+        string text,
+        CancellationToken cancellationToken = default,
+        string? voiceName = null)
     {
         if (!IsConfigured)
         {
@@ -78,7 +83,7 @@ public sealed class TextToSpeechService : ITextToSpeechService
             return null;
         }
 
-        var config = CreateSynthesisConfig();
+        var config = CreateSynthesisConfig(voiceName);
         using var synthesizer = new SpeechSynthesizer(config, null);
         cancellationToken.ThrowIfCancellationRequested();
         using var result = await synthesizer.SpeakSsmlAsync(
@@ -113,9 +118,10 @@ public sealed class TextToSpeechService : ITextToSpeechService
     private async Task SynthesizeWithPushStreamAsync(
         string text,
         Action<byte[]> onPcmChunk,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? voiceName = null)
     {
-        var config = CreateSynthesisConfig();
+        var config = CreateSynthesisConfig(voiceName);
         var callback = new StreamingTtsCallback(onPcmChunk, cancellationToken);
         using var output = AudioOutputStream.CreatePushStream(callback);
         using var audioConfig = AudioConfig.FromStreamOutput(output);
@@ -157,14 +163,24 @@ public sealed class TextToSpeechService : ITextToSpeechService
         }
     }
 
-    private SpeechConfig CreateSynthesisConfig()
+    private SpeechConfig CreateSynthesisConfig(string? voiceName = null)
     {
         var config = SpeechConfig.FromSubscription(_speech.SubscriptionKey, _speech.Region);
-        config.SpeechSynthesisVoiceName = string.IsNullOrWhiteSpace(_speech.VoiceName)
-            ? "en-US-JennyNeural"
-            : _speech.VoiceName;
+        config.SpeechSynthesisVoiceName = ResolveVoiceName(voiceName);
         config.SetSpeechSynthesisOutputFormat(SpeechSynthesisOutputFormat.Raw16Khz16BitMonoPcm);
         return config;
+    }
+
+    private string ResolveVoiceName(string? voiceName)
+    {
+        if (!string.IsNullOrWhiteSpace(voiceName))
+        {
+            return voiceName.Trim();
+        }
+
+        return string.IsNullOrWhiteSpace(_speech.VoiceName)
+            ? "en-US-JennyNeural"
+            : _speech.VoiceName;
     }
 
     private void LogSynthesisFailure(SpeechSynthesisResult result)

@@ -16,12 +16,19 @@ import {
 import { useNavigate, useParams } from 'react-router-dom'
 import { getApiErrorMessage } from '../../api/client'
 import {
+  CUSTOMER_GENDERS,
+  CUSTOMER_VOICES,
+  defaultVoiceForGender,
+  voiceLabel,
+} from '../../constants/customerVoices'
+import {
   createAdminScenario,
   getAdminDifficulties,
   getAdminPersonas,
   getAdminRoles,
   getAdminRubrics,
   getAdminScenario,
+  getAdminVoiceCatalog,
   updateAdminScenario,
 } from '../api/adminApi'
 import {
@@ -31,6 +38,8 @@ import {
 } from '../components/AdminPrimitives'
 import { useToast } from '../components/ToastProvider'
 import type {
+  CustomerGenderOption,
+  CustomerVoiceOption,
   DifficultyMaster,
   PersonaMaster,
   RoleMaster,
@@ -46,6 +55,8 @@ const emptyForm: UpsertScenarioRequest = {
   personaName: '',
   personaRole: '',
   personaDescription: '',
+  personaGender: 'Neutral',
+  voiceName: defaultVoiceForGender('Neutral'),
   systemPrompt: '',
   goldenRules: [''],
   durationMinutes: 20,
@@ -66,9 +77,12 @@ function toForm(data: {
   durationMinutes: number | null
   status: string
   communicationStyle: string
+  personaGender?: string
+  voiceName?: string | null
   personaId?: string | null
   rubricId?: string | null
 }): UpsertScenarioRequest {
+  const gender = data.personaGender || 'Neutral'
   return {
     role: data.role,
     name: data.name,
@@ -77,6 +91,8 @@ function toForm(data: {
     personaName: data.personaName,
     personaRole: data.personaRole,
     personaDescription: data.personaDescription,
+    personaGender: gender,
+    voiceName: data.voiceName || defaultVoiceForGender(gender),
     systemPrompt: data.systemPrompt,
     goldenRules: data.goldenRules.length > 0 ? data.goldenRules : [''],
     durationMinutes: data.durationMinutes,
@@ -104,6 +120,8 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
   const [difficulties, setDifficulties] = useState<DifficultyMaster[]>([])
   const [personas, setPersonas] = useState<PersonaMaster[]>([])
   const [rubrics, setRubrics] = useState<RubricMaster[]>([])
+  const [genders, setGenders] = useState<CustomerGenderOption[]>([...CUSTOMER_GENDERS])
+  const [voices, setVoices] = useState<CustomerVoiceOption[]>([...CUSTOMER_VOICES])
 
   const readOnly = mode === 'view'
 
@@ -113,12 +131,15 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
       getAdminDifficulties(),
       getAdminPersonas({ activeOnly: true }),
       getAdminRubrics({ activeOnly: true }),
+      getAdminVoiceCatalog(),
     ])
-      .then(([r, d, p, rub]) => {
+      .then(([r, d, p, rub, voiceCatalog]) => {
         setRoles(r)
         setDifficulties(d)
         setPersonas(p)
         setRubrics(rub)
+        if (voiceCatalog.genders.length > 0) setGenders(voiceCatalog.genders)
+        if (voiceCatalog.voices.length > 0) setVoices(voiceCatalog.voices)
       })
       .catch(() => undefined)
   }, [])
@@ -366,6 +387,7 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
                     setForm((f) => ({ ...f, personaId: null }))
                     return
                   }
+                  const gender = persona.gender || 'Neutral'
                   setForm((f) => ({
                     ...f,
                     personaId: persona.id,
@@ -373,6 +395,8 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
                     personaRole: persona.title,
                     personaDescription: persona.description,
                     communicationStyle: persona.communicationStyle,
+                    personaGender: gender,
+                    voiceName: persona.voiceName || defaultVoiceForGender(gender),
                   }))
                 }}
               >
@@ -420,6 +444,51 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
             disabled={readOnly}
             onChange={(e) => setForm((f) => ({ ...f, communicationStyle: e.target.value }))}
           />
+
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
+            <FormControl fullWidth required disabled={readOnly}>
+              <InputLabel id="scenario-persona-gender">Customer gender</InputLabel>
+              <Select
+                labelId="scenario-persona-gender"
+                label="Customer gender"
+                value={form.personaGender || 'Neutral'}
+                onChange={(e) => {
+                  const gender = String(e.target.value)
+                  setForm((f) => ({
+                    ...f,
+                    personaGender: gender,
+                    voiceName: defaultVoiceForGender(gender),
+                  }))
+                }}
+              >
+                {genders.map((g) => (
+                  <MenuItem key={g.code} value={g.code}>
+                    {g.label}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+            <FormControl fullWidth required disabled={readOnly}>
+              <InputLabel id="scenario-voice">Azure voice</InputLabel>
+              <Select
+                labelId="scenario-voice"
+                label="Azure voice"
+                value={form.voiceName || defaultVoiceForGender(form.personaGender || 'Neutral')}
+                onChange={(e) => setForm((f) => ({ ...f, voiceName: String(e.target.value) }))}
+              >
+                {voices.map((v) => (
+                  <MenuItem key={v.voiceName} value={v.voiceName}>
+                    {v.label}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          </Stack>
+          {readOnly && (
+            <Typography variant="body2" color="text.secondary">
+              Voice: {voiceLabel(form.voiceName)}
+            </Typography>
+          )}
 
           <TextField
             label="System prompt"

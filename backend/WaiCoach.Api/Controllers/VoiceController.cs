@@ -76,7 +76,10 @@ public class VoiceController : ControllerBase
 
         try
         {
-            var audio = await _speechService.TextToSpeechAsync(request.Text, cancellationToken);
+            var audio = await _speechService.TextToSpeechAsync(
+                request.Text,
+                cancellationToken,
+                request.VoiceName);
 
             return Ok(new TextToSpeechResponse
             {
@@ -112,7 +115,10 @@ public class VoiceController : ControllerBase
 
         try
         {
-            var audio = await _speechService.TextToSpeechAsync(request.Text, cancellationToken);
+            var audio = await _speechService.TextToSpeechAsync(
+                request.Text,
+                cancellationToken,
+                request.VoiceName);
             return File(audio, "audio/mpeg", "speech.mp3");
         }
         catch (SpeechServiceException ex)

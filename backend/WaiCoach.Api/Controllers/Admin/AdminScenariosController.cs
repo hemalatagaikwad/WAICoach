@@ -86,6 +86,12 @@ public class AdminScenariosController : ControllerBase
             return BadRequest(new { message = "Difficulty must be Green, Yellow, or Red." });
         }
 
+        var voiceError = ValidateVoiceFields(request);
+        if (voiceError is not null)
+        {
+            return BadRequest(new { message = voiceError });
+        }
+
         if (request.KnowledgeBaseId is Guid knowledgeBaseId)
         {
             var kbExists = await _db.KnowledgeBases.AnyAsync(k => k.Id == knowledgeBaseId, cancellationToken);
@@ -117,6 +123,12 @@ public class AdminScenariosController : ControllerBase
         if (!IsValidDifficulty(request.Difficulty))
         {
             return BadRequest(new { message = "Difficulty must be Green, Yellow, or Red." });
+        }
+
+        var voiceError = ValidateVoiceFields(request);
+        if (voiceError is not null)
+        {
+            return BadRequest(new { message = voiceError });
         }
 
         if (request.KnowledgeBaseId is Guid knowledgeBaseId)
@@ -225,8 +237,19 @@ public class AdminScenariosController : ControllerBase
     private static bool IsValidDifficulty(string difficulty)
         => difficulty is "Green" or "Yellow" or "Red";
 
+    private static string? ValidateVoiceFields(UpsertScenarioRequest request)
+    {
+        if (!CustomerVoiceCatalog.IsValidGender(request.PersonaGender))
+        {
+            return "Persona gender must be Male, Female, or Neutral.";
+        }
+
+        return null;
+    }
+
     private static Scenario MapToEntity(Scenario scenario, UpsertScenarioRequest request)
     {
+        var gender = CustomerVoiceCatalog.NormalizeGender(request.PersonaGender);
         scenario.Role = request.Role.Trim();
         scenario.Name = request.Name.Trim();
         scenario.Objective = request.Objective.Trim();
@@ -240,6 +263,10 @@ public class AdminScenariosController : ControllerBase
         scenario.DurationMinutes = request.DurationMinutes;
         scenario.Status = string.IsNullOrWhiteSpace(request.Status) ? "Active" : request.Status.Trim();
         scenario.CommunicationStyle = request.CommunicationStyle?.Trim() ?? string.Empty;
+        scenario.PersonaGender = gender;
+        scenario.VoiceName = string.IsNullOrWhiteSpace(request.VoiceName)
+            ? CustomerVoiceCatalog.VoiceForGender(gender)
+            : request.VoiceName.Trim();
         scenario.PersonaId = request.PersonaId;
         scenario.RubricId = request.RubricId;
         scenario.KnowledgeBaseId = request.KnowledgeBaseId;

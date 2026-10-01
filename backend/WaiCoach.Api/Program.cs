@@ -37,6 +37,7 @@ builder.Services.AddDbContext<WaiCoachDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
 
 builder.Services.AddSingleton<ISpeechService, AzureSpeechService>();
+builder.Services.AddSingleton<IScenarioVoiceResolver, ScenarioVoiceResolver>();
 builder.Services.AddSingleton<CallAudioCache>();
 builder.Services.AddSingleton<IMeetingVoiceCallService, MeetingVoiceCallService>();
 builder.Services.AddHostedService<MeetingCallJoinWorker>();
