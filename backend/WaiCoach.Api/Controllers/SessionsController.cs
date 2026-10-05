@@ -183,28 +183,36 @@ public class SessionsController : ControllerBase
 
             var linkedMeeting = await _db.MeetingSchedules
                 .AsNoTracking()
-                .AnyAsync(m => m.SessionId == session.Id, cancellationToken);
+                .Include(m => m.User)
+                .Include(m => m.Scenario)
+                .FirstOrDefaultAsync(m => m.SessionId == session.Id, cancellationToken);
 
-            if (!linkedMeeting)
+            try
             {
-                try
+                if (linkedMeeting is null)
                 {
                     await _feedbackNotifier.NotifyAsync(
                         PostMeetingFeedbackContext.ForSession(session.User, feedback),
                         cancellationToken);
                 }
-                catch (Exception ex)
+                else
                 {
-                    _logger.LogWarning(
-                        ex,
-                        "Feedback was saved but post-meeting notifications failed for session {SessionId}",
-                        session.Id);
+                    var isLiveJoin = MeetingVoiceCallService.IsLiveWorkerJoinMarker(linkedMeeting.AcsCallConnectionId);
+                    _logger.LogInformation(
+                        "Sending post-meeting notifications for linked meeting {MeetingId} session {SessionId} (liveJoin={LiveJoin}).",
+                        linkedMeeting.Id,
+                        session.Id,
+                        isLiveJoin);
+                    await _feedbackNotifier.NotifyAsync(
+                        PostMeetingFeedbackContext.ForMeeting(linkedMeeting, feedback, isLiveJoin),
+                        cancellationToken);
                 }
             }
-            else
+            catch (Exception ex)
             {
-                _logger.LogInformation(
-                    "Deferring post-meeting notifications for session {SessionId} until the meeting is completed.",
+                _logger.LogWarning(
+                    ex,
+                    "Feedback was saved but post-meeting notifications failed for session {SessionId}",
                     session.Id);
             }
 

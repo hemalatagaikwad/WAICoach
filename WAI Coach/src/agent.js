@@ -128,6 +128,8 @@ const supportsFilesWarning = isSupportsFilesEnabled()
 let supportsFilesWarned = false;
 const conversationStates = new Map();
 const conversationReferences = new Map();
+const meetingConversationReferences = new Map();
+const DEFAULT_TEAMS_SERVICE_URL = "https://smba.trafficmanager.net/teams/";
 
 const MEETING_ID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
@@ -160,11 +162,31 @@ function extractMeetingIdFromActivity(context) {
   );
 }
 
+function rememberConversationReference(context) {
+  const conversationId = context.activity.conversation?.id;
+  if (!conversationId || typeof context.activity.getConversationReference !== "function") {
+    return null;
+  }
+
+  const reference = context.activity.getConversationReference();
+  conversationReferences.set(conversationId, reference);
+
+  const meetingId = extractMeetingIdFromActivity(context);
+  const conversationType = context.activity.conversation?.conversationType;
+  if (meetingId || conversationType === "groupChat") {
+    const key = meetingId || conversationId;
+    meetingConversationReferences.set(key, reference);
+    if (meetingId) {
+      meetingConversationReferences.set(meetingId.toLowerCase(), reference);
+    }
+  }
+
+  return reference;
+}
+
 function getConversationState(context) {
   const conversationId = context.activity.conversation?.id;
-  if (conversationId && typeof context.activity.getConversationReference === "function") {
-    conversationReferences.set(conversationId, context.activity.getConversationReference());
-  }
+  rememberConversationReference(context);
   if (!conversationStates.has(conversationId)) {
     conversationStates.set(conversationId, {
       ended: false,
@@ -527,6 +549,212 @@ function formatSessionFeedback(feedback) {
   ].join("\n");
 }
 
+function buildMeetingConversationReference(payload) {
+  const threadId = payload?.threadId;
+  const tenantId = payload?.tenantId;
+  if (!threadId || !tenantId || !config.clientId) {
+    return null;
+  }
+
+  return {
+    serviceUrl: DEFAULT_TEAMS_SERVICE_URL,
+    channelId: "msteams",
+    bot: {
+      id: config.clientId,
+      name: "WAI Coach",
+    },
+    conversation: {
+      id: threadId,
+      conversationType: "groupChat",
+      tenantId,
+      isGroup: true,
+    },
+    activityId: payload.messageId || "0",
+  };
+}
+
+function resolveMeetingConversationReference(payload) {
+  const meetingId = payload?.meetingId;
+  const sessionId = payload?.sessionId;
+
+  if (meetingId) {
+    const byMeeting =
+      meetingConversationReferences.get(meetingId) ||
+      meetingConversationReferences.get(String(meetingId).toLowerCase());
+    if (byMeeting) {
+      return byMeeting;
+    }
+  }
+
+  if (sessionId) {
+    const match = [...conversationStates.entries()].find(
+      ([, state]) => state.sessionId === sessionId
+    );
+    if (match) {
+      const reference = conversationReferences.get(match[0]);
+      if (reference) {
+        return reference;
+      }
+    }
+  }
+
+  return buildMeetingConversationReference(payload);
+}
+
+const TEAMS_MESSAGE_CHUNK_SIZE = 4000;
+
+function transcriptSpeakerLabel(senderType, scenarioName) {
+  if (!senderType || senderType.toLowerCase() === "user") {
+    return "**You:**";
+  }
+
+  return scenarioName ? `**Coach (${scenarioName}):**` : "**Coach:**";
+}
+
+function buildTranscriptBody(transcriptLines, scenarioName) {
+  if (!Array.isArray(transcriptLines) || transcriptLines.length === 0) {
+    return "";
+  }
+
+  return transcriptLines
+    .map((line) => {
+      const text = (line?.message || line?.text || "").trim();
+      if (!text) {
+        return null;
+      }
+
+      return `${transcriptSpeakerLabel(line.senderType, scenarioName)}\n${text}`;
+    })
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+function chunkTranscriptText(text, maxLen = TEAMS_MESSAGE_CHUNK_SIZE) {
+  if (!text) {
+    return [];
+  }
+
+  if (text.length <= maxLen) {
+    return [text];
+  }
+
+  const chunks = [];
+  let start = 0;
+  while (start < text.length) {
+    let end = Math.min(start + maxLen, text.length);
+    if (end < text.length) {
+      const slice = text.slice(start, end);
+      const lastBreak = slice.lastIndexOf("\n\n");
+      if (lastBreak > maxLen * 0.4) {
+        end = start + lastBreak + 2;
+      }
+    }
+
+    const chunk = text.slice(start, end).trim();
+    if (chunk) {
+      chunks.push(chunk);
+    }
+    start = end;
+  }
+
+  return chunks;
+}
+
+function buildTranscriptMessages(transcriptLines, scenarioName) {
+  const body = buildTranscriptBody(transcriptLines, scenarioName);
+  if (!body) {
+    return [];
+  }
+
+  const chunks = chunkTranscriptText(body);
+  if (chunks.length === 1) {
+    return [`**Session transcript**\n\n${chunks[0]}`];
+  }
+
+  return chunks.map(
+    (chunk, index) => `**Session transcript (${index + 1}/${chunks.length})**\n\n${chunk}`
+  );
+}
+
+function formatMeetingChatFeedback(payload) {
+  if (payload?.summaryText) {
+    return payload.summaryText;
+  }
+
+  const feedback = payload?.feedback;
+  const title = payload?.meetingTitle || "your coaching session";
+  if (!feedback) {
+    return `**WAI Coach feedback is ready** for ${title}.`;
+  }
+
+  const lines = [
+    `**WAI Coach feedback is ready** for ${title}.`,
+    `Score: **${feedback.overallScore}/100** · Sentiment: ${feedback.customerSentiment}`,
+  ];
+  if (payload.webFeedbackUrl) {
+    lines.push(`[View feedback in browser](${payload.webFeedbackUrl})`);
+  }
+  if (payload.teamsFeedbackUrl) {
+    lines.push(`[View feedback in Teams](${payload.teamsFeedbackUrl})`);
+  }
+  return lines.join("\n\n");
+}
+
+async function sendProactiveMeetingChatFeedback(payload) {
+  const sessionId = payload?.sessionId;
+  const threadId = payload?.threadId;
+  if (!sessionId || !threadId) {
+    return { delivered: false, reason: "sessionId and threadId are required" };
+  }
+  if (!config.clientId) {
+    return { delivered: false, reason: "The bot clientId is not configured." };
+  }
+
+  const reference = resolveMeetingConversationReference(payload);
+  if (!reference) {
+    return {
+      delivered: false,
+      reason: "Could not build a Teams meeting chat conversation reference.",
+    };
+  }
+
+  const includeFeedback = payload?.includeFeedback !== false;
+  const includeTranscript = payload?.includeTranscript === true;
+
+  if (includeFeedback) {
+    await agentApp.sendProactiveActivity(
+      config.clientId,
+      reference,
+      formatMeetingChatFeedback(payload)
+    );
+  }
+
+  let transcriptMessages = [];
+  if (includeTranscript) {
+    transcriptMessages = buildTranscriptMessages(
+      payload?.transcriptLines,
+      payload?.scenarioName || payload?.meetingTitle
+    );
+    for (const transcriptMessage of transcriptMessages) {
+      await agentApp.sendProactiveActivity(config.clientId, reference, transcriptMessage);
+    }
+  }
+
+  if (!includeFeedback && transcriptMessages.length === 0) {
+    return { delivered: false, reason: "No meeting chat content was requested." };
+  }
+
+  const meetingKey = payload.meetingId ? String(payload.meetingId).toLowerCase() : null;
+  if (meetingKey) {
+    meetingConversationReferences.set(meetingKey, reference);
+  }
+
+  return {
+    delivered: true,
+    transcriptMessages: transcriptMessages.length,
+  };
+}
+
 async function sendProactiveFeedback(payload) {
   const sessionId = payload?.sessionId;
   if (!sessionId || !payload?.feedback) {
@@ -774,4 +1002,5 @@ agentApp.onActivity(ActivityTypes.Message, async (context) => {
 module.exports = {
   agentApp,
   sendProactiveFeedback,
+  sendProactiveMeetingChatFeedback,
 };

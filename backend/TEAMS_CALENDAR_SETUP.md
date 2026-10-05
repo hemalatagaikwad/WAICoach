@@ -26,10 +26,16 @@ WAI Coach can automatically create calendar events in Microsoft Teams/Outlook wh
 1. In your app registration, go to **API permissions**
 2. Click **Add a permission** → **Microsoft Graph**
 3. Select **Application permissions**
-4. Search for and add these permissions:
+4. Search for and add these **Application** permissions:
    - `Calendars.ReadWrite` - Create and modify calendar events
    - `User.Read.All` - Read user information
-5. Click **Grant admin consent**
+   - `OnlineMeetings.Read.All` - Resolve Teams meeting chat thread ids
+   - `Mail.Send` - Optional: send feedback summary email
+5. Click **Add a permission** again → **Microsoft Graph** → **Delegated permissions**
+6. Add `ChatMessage.Send` - Post feedback and transcript into the meeting chat (requires one-time organizer sign-in; see Troubleshooting)
+7. Click **Grant admin consent**
+
+Meeting chat feedback is **not** sent with Graph app-only permissions. Microsoft only allows normal meeting chat messages through **delegated** `ChatMessage.Send`. WAI Coach posts as the meeting organizer using a stored refresh token (`MicrosoftGraph:MeetingChatDelegatedRefreshToken`). No separate Teams bot process is required.
 
 ## Step 4: Configure WAI Coach
 
@@ -73,6 +79,19 @@ To verify it's working:
 3. Check backend logs for messages like: `Created calendar event {EventId} for user {Email}`
 
 ## Troubleshooting
+
+### Feedback or transcript not appearing in Teams meeting chat
+- **Delegated permission:** In Azure AD → App registration → API permissions, add **Delegated** `ChatMessage.Send`, then grant admin consent if required.
+- **One-time sign-in (Development):**
+  1. `POST /api/diagnostics/meeting-chat-delegated-auth/device-code`
+  2. Open the verification URL and enter the user code as the meeting organizer
+  3. `POST /api/diagnostics/meeting-chat-delegated-auth/token` with `{ "deviceCode": "..." }`
+  4. Paste `refreshToken` into `MicrosoftGraph:MeetingChatDelegatedRefreshToken` in `appsettings.Development.json`
+  5. Restart the API
+- **Test locally (Development):** `POST /api/diagnostics/test-feedback-meeting-chat?meetingId={guid}&liveJoin=true`
+- **Check meeting data:** `joinUrl` must be a native `teams.microsoft.com/.../meetup-join/...` link.
+- **Check API logs:** Look for `Posted Graph meeting chat message(s)` or Graph permission warnings.
+- **No Node bot required:** You do not need to run the `WAI Coach` agent for meeting chat posting.
 
 ### Calendar events not appearing
 - **Verify Azure AD configuration:** Check that `Enabled` is set to `true` and credentials are correct

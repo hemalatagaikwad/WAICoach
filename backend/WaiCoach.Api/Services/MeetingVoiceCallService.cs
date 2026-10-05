@@ -718,6 +718,8 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             await runtime.Speech.DisposeAsync();
         }
 
+        var isLiveJoin = IsLiveWorkerJoinMarker(callId)
+            || IsLiveWorkerJoinMarker(meeting.AcsCallConnectionId);
         meeting.AcsCallConnectionId = null;
         meeting.UpdatedAt = DateTime.UtcNow;
 
@@ -755,7 +757,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
                     meetingId,
                     feedbackToNotify.SessionId);
                 await feedbackNotifier.NotifyAsync(
-                    PostMeetingFeedbackContext.ForMeeting(meeting, feedbackToNotify),
+                    PostMeetingFeedbackContext.ForMeeting(meeting, feedbackToNotify, isLiveJoin),
                     cancellationToken);
             }
             catch (Exception ex)

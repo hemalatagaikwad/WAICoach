@@ -9,6 +9,7 @@ namespace WaiCoach.Api.Services;
 public sealed class PostMeetingFeedbackNotifier : IPostMeetingFeedbackNotifier
 {
     private readonly ITeamsFeedbackNotifier _teamsNotifier;
+    private readonly ITeamsMeetingChatNotifier _meetingChatNotifier;
     private readonly IGraphCalendarService _graph;
     private readonly MicrosoftGraphOptions _graphOptions;
     private readonly AppOptions _app;
@@ -16,12 +17,14 @@ public sealed class PostMeetingFeedbackNotifier : IPostMeetingFeedbackNotifier
 
     public PostMeetingFeedbackNotifier(
         ITeamsFeedbackNotifier teamsNotifier,
+        ITeamsMeetingChatNotifier meetingChatNotifier,
         IGraphCalendarService graph,
         IOptions<MicrosoftGraphOptions> graphOptions,
         IOptions<AppOptions> app,
         ILogger<PostMeetingFeedbackNotifier> logger)
     {
         _teamsNotifier = teamsNotifier;
+        _meetingChatNotifier = meetingChatNotifier;
         _graph = graph;
         _graphOptions = graphOptions.Value;
         _app = app.Value;
@@ -135,38 +138,46 @@ public sealed class PostMeetingFeedbackNotifier : IPostMeetingFeedbackNotifier
         string teamsFeedbackUrl,
         CancellationToken cancellationToken)
     {
-        if (!_graphOptions.Enabled || !_graphOptions.PostFeedbackToMeetingChat)
+        if (!_graphOptions.PostFeedbackToMeetingChat)
         {
             _logger.LogInformation(
-                "Skipping Teams meeting chat for session {SessionId} (Graph enabled: {GraphEnabled}, PostFeedbackToMeetingChat: {PostChat}).",
+                "Skipping Teams meeting chat for session {SessionId} (PostFeedbackToMeetingChat: {PostChat}).",
                 context.Feedback.SessionId,
-                _graphOptions.Enabled,
                 _graphOptions.PostFeedbackToMeetingChat);
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(context.OrganizerUserEmail))
+        if (string.IsNullOrWhiteSpace(context.JoinUrl)
+            && string.IsNullOrWhiteSpace(context.ThreadId)
+            && string.IsNullOrWhiteSpace(context.OnlineMeetingId))
         {
+            _logger.LogWarning(
+                "Skipping Teams meeting chat for session {SessionId}: no Teams meeting link is stored on the meeting.",
+                context.Feedback.SessionId);
             return;
         }
 
-        var chatHtml = BuildMeetingChatHtml(context, webFeedbackUrl, teamsFeedbackUrl);
-
         try
         {
-            var posted = await _graph.TryPostFeedbackToMeetingChatAsync(
-                context.OrganizerUserEmail,
-                context.OnlineMeetingId,
-                context.JoinUrl,
-                chatHtml,
+            var result = await _meetingChatNotifier.SendAsync(
+                context,
+                webFeedbackUrl,
+                teamsFeedbackUrl,
                 cancellationToken);
 
-            if (posted)
+            if (result.Delivered)
             {
                 _logger.LogInformation(
-                    "Posted feedback link to Teams meeting chat for session {SessionId}",
+                    "Posted {Content} to Teams meeting chat for session {SessionId}",
+                    context.PostTranscriptToMeetingChat ? "feedback and transcript" : "feedback",
                     context.Feedback.SessionId);
+                return;
             }
+
+            _logger.LogWarning(
+                "Feedback was saved but Graph could not post to meeting chat for session {SessionId}. Reason: {Reason}",
+                context.Feedback.SessionId,
+                result.Reason ?? "unknown");
         }
         catch (Exception ex)
         {
@@ -220,23 +231,6 @@ public sealed class PostMeetingFeedbackNotifier : IPostMeetingFeedbackNotifier
         sb.Append("<p>Thank you for practicing with WAI Coach.</p>");
         sb.Append("</body></html>");
         return sb.ToString();
-    }
-
-    private static string BuildMeetingChatHtml(
-        PostMeetingFeedbackContext context,
-        string webFeedbackUrl,
-        string teamsFeedbackUrl)
-    {
-        var feedback = context.Feedback;
-        var title = string.IsNullOrWhiteSpace(context.MeetingTitle)
-            ? "your coaching session"
-            : WebUtility.HtmlEncode(context.MeetingTitle);
-
-        return
-            $"<p><strong>WAI Coach feedback is ready</strong> for {title}.</p>" +
-            $"<p>Score: <strong>{feedback.OverallScore}/100</strong> · Sentiment: {WebUtility.HtmlEncode(feedback.CustomerSentiment)}</p>" +
-            $"<p><a href=\"{WebUtility.HtmlEncode(webFeedbackUrl)}\">View feedback in browser</a><br/>" +
-            $"<a href=\"{WebUtility.HtmlEncode(teamsFeedbackUrl)}\">View feedback in Teams</a></p>";
     }
 
     private static void AppendBulletSection(StringBuilder sb, string heading, IReadOnlyList<string> items)

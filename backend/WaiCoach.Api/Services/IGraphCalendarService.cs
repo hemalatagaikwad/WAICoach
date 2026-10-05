@@ -73,10 +73,24 @@ public interface IGraphCalendarService
         string htmlBody,
         CancellationToken cancellationToken = default);
 
-    Task<bool> TryPostFeedbackToMeetingChatAsync(
+    Task<GraphMeetingChatPostResult> TryPostMeetingChatMessagesAsync(
         string organizerUserEmail,
         string? onlineMeetingId,
         string? joinUrl,
-        string messageHtml,
+        IReadOnlyList<string> htmlMessages,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Installs the WAI Coach Teams app into a meeting chat and grants RSC consent so the bot
+    /// can post meeting notifications after the session ends.
+    /// </summary>
+    Task<bool> TryInstallBotInMeetingChatAsync(
+        string teamsAppId,
+        string threadId,
         CancellationToken cancellationToken = default);
 }
+
+public sealed record GraphMeetingChatPostResult(
+    bool Success,
+    string? ErrorMessage,
+    int MessagesPosted = 0);

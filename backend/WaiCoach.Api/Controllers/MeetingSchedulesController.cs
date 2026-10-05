@@ -278,6 +278,7 @@ public class MeetingSchedulesController : ControllerBase
             .Include(s => s.Feedback)
             .SingleOrDefaultAsync(x => x.Id == meeting.SessionId, cancellationToken);
 
+        var feedbackAlreadyExisted = session?.Feedback is not null;
         FeedbackDto? generatedFeedback = null;
         var hasLearnerUtterance = session is not null
             && PracticeSessionService.HasLearnerUtterance(
@@ -314,7 +315,7 @@ public class MeetingSchedulesController : ControllerBase
         await _db.SaveChangesAsync(cancellationToken);
 
         var feedbackToNotify = generatedFeedback ?? session?.Feedback?.ToDto();
-        if (feedbackToNotify is not null)
+        if (feedbackToNotify is not null && generatedFeedback is not null)
         {
             try
             {
@@ -322,8 +323,9 @@ public class MeetingSchedulesController : ControllerBase
                     "Sending post-meeting notifications for meeting {MeetingId} session {SessionId}.",
                     meeting.Id,
                     feedbackToNotify.SessionId);
+                var isLiveJoin = MeetingVoiceCallService.IsLiveWorkerJoinMarker(meeting.AcsCallConnectionId);
                 await _feedbackNotifier.NotifyAsync(
-                    PostMeetingFeedbackContext.ForMeeting(meeting, feedbackToNotify),
+                    PostMeetingFeedbackContext.ForMeeting(meeting, feedbackToNotify, isLiveJoin),
                     cancellationToken);
             }
             catch (Exception ex)
@@ -333,6 +335,12 @@ public class MeetingSchedulesController : ControllerBase
                     "Feedback was saved but post-meeting notifications failed for meeting {MeetingId}",
                     meeting.Id);
             }
+        }
+        else if (feedbackToNotify is not null && feedbackAlreadyExisted)
+        {
+            _logger.LogInformation(
+                "Skipping duplicate post-meeting notifications for meeting {MeetingId}; they were sent when the session completed.",
+                meeting.Id);
         }
 
         var updated = await LoadMeetingAsync(meeting.Id, cancellationToken);

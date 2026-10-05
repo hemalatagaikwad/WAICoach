@@ -44,6 +44,12 @@ public class MicrosoftGraphOptions
     public bool PostFeedbackToMeetingChat { get; set; } = true;
 
     /// <summary>
+    /// Delegated refresh token for posting to meeting chat via Graph ChatMessage.Send.
+    /// Required because Microsoft does not allow app-only chat messages in live meeting chats.
+    /// </summary>
+    public string MeetingChatDelegatedRefreshToken { get; set; } = string.Empty;
+
+    /// <summary>
     /// Mailbox Graph sends feedback email from. Falls back to the meeting learner email when empty.
     /// Requires Mail.Send application permission.
     /// </summary>
