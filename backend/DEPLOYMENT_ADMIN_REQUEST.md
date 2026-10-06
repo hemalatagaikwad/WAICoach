@@ -38,46 +38,48 @@ Use this document when requesting Azure, network, and infrastructure setup from 
 
 ## CEO approval email (short — copy and send)
 
-**Subject:** Approval request: WAI Coach production deployment
+**Subject:** Approval request: WAI Coach UAT environment
 
 ---
 
 Dear [CEO Name],
 
-I request your approval to move **WAI Coach** to production. The platform is built and tested: admins schedule Teams coaching sessions, learners practice live with an AI customer in Microsoft Teams, and **feedback + transcript** are delivered automatically in the meeting chat and by email.
+I request your approval to set up a **UAT (User Acceptance Testing) environment** for **WAI Coach** before production go-live. Development is complete and tested locally: admins schedule Teams coaching sessions, learners practice live with an AI customer in Microsoft Teams, and **feedback + transcript** are delivered in the meeting chat and by email.
 
 **Business value**
 - Scalable role-play coaching without adding trainers for every session  
 - Integrated into Microsoft Teams / Outlook (no new app for learners)  
 - Structured feedback and transcripts for quality and compliance  
 
-**Deployment status**
-- Development complete and tested end-to-end  
-- Live audio **worker already deployed** on our VM  
-- Remaining work: production hosting, Azure permissions, and IT handoff (~2–4 days)  
+**Current status**
+- Core features working in development  
+- Live audio **worker deployed** on our VM for Join live  
+- Next step: **UAT environment** for business users and stakeholders to validate before production  
 
 **Cost (to be confirmed by IT / admin team)**
 
-Infrastructure and usage will be billed through Azure. The admin team will provide the official cost estimate based on hosting choices and expected usage. Main cost areas:
+The admin team will provide the official cost estimate for the UAT environment. Main areas:
 
 | Area | Notes |
 |------|--------|
-| Windows VM | Live Teams audio worker — *already deployed* |
-| API + database + frontend | Production hosting and SQL |
-| Azure Speech | Live session speech-to-text and text-to-speech (usage-based) |
+| Windows VM | Live Teams audio worker (UAT) |
+| API + database + frontend | UAT hosting and SQL |
+| Azure Speech | Live session STT/TTS (usage-based) |
 | Azure OpenAI | AI conversation and feedback (usage-based) |
-| Microsoft 365 / Graph | Uses existing tenant licenses for calendar and meeting chat |
-
-**One-time setup:** Internal IT / Azure admin (~2–4 business days).
+| Microsoft 365 / Graph | Uses existing tenant licenses |
 
 **What I am asking you to approve**
-1. Production deployment and go-live  
-2. Azure infrastructure and services as scoped by the admin team (pending their cost estimate)  
-3. IT admin time for Azure AD permissions, production URLs, and secrets management  
+1. **UAT environment** setup (not production go-live yet)  
+2. Azure infrastructure and services for UAT, as scoped by the admin team (pending their cost estimate)  
+3. IT admin time for Azure AD permissions, UAT URLs, and secrets management  
+4. A small UAT user group (admin + 2–3 test learners) to run acceptance tests  
 
-**Timeline after approval:** Production ready in **1–2 weeks** (including UAT), once IT completes setup.
+**Timeline after approval**
+- UAT environment ready: **~1–2 weeks** (once IT completes setup)  
+- UAT testing period: **~1–2 weeks**  
+- Production go-live: **after UAT sign-off** (separate approval)
 
-Happy to demo the working system or discuss scope with you and the admin team.
+Happy to demo the working system or discuss UAT scope with you and the admin team.
 
 Best regards,  
 **[Your Name]**  
