@@ -62,6 +62,14 @@ public class AppOptions
         return httpsUrl;
     }
 
+    public string BuildWebFeedbackUrl(Guid sessionId)
+    {
+        var baseUrl = string.IsNullOrWhiteSpace(PublicBaseUrl)
+            ? "http://localhost:5173"
+            : PublicBaseUrl.TrimEnd('/');
+        return $"{baseUrl}/feedback/{sessionId}";
+    }
+
     public string BuildFeedbackUrl(Guid sessionId)
     {
         var baseUrl = string.IsNullOrWhiteSpace(TeamsTabBaseUrl)

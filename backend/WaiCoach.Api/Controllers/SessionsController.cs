@@ -14,20 +14,23 @@ public class SessionsController : ControllerBase
     private readonly WaiCoachDbContext _db;
     private readonly IPracticeSessionService _practiceSessionService;
     private readonly IMeetingVoiceCallService _voiceCalls;
-    private readonly ITeamsFeedbackNotifier _feedbackNotifier;
+    private readonly IPostMeetingFeedbackNotifier _feedbackNotifier;
+    private readonly IScenarioVoiceResolver _voiceResolver;
     private readonly ILogger<SessionsController> _logger;
 
     public SessionsController(
         WaiCoachDbContext db,
         IPracticeSessionService practiceSessionService,
         IMeetingVoiceCallService voiceCalls,
-        ITeamsFeedbackNotifier feedbackNotifier,
+        IPostMeetingFeedbackNotifier feedbackNotifier,
+        IScenarioVoiceResolver voiceResolver,
         ILogger<SessionsController> logger)
     {
         _db = db;
         _practiceSessionService = practiceSessionService;
         _voiceCalls = voiceCalls;
         _feedbackNotifier = feedbackNotifier;
+        _voiceResolver = voiceResolver;
         _logger = logger;
     }
 
@@ -70,7 +73,8 @@ public class SessionsController : ControllerBase
         await _db.SaveChangesAsync(cancellationToken);
 
         session.Scenario = scenario;
-        return CreatedAtAction(nameof(GetSession), new { id = session.Id }, session.ToDto());
+        var voice = _voiceResolver.Resolve(scenario);
+        return CreatedAtAction(nameof(GetSession), new { id = session.Id }, session.ToDto(customerVoiceName: voice));
     }
 
     [HttpGet("{id:guid}")]
@@ -78,7 +82,8 @@ public class SessionsController : ControllerBase
     {
         var session = await _db.PracticeSessions
             .AsNoTracking()
-            .Include(s => s.Scenario)
+            .Include(s => s.Scenario!)
+                .ThenInclude(sc => sc.Persona)
             .Include(s => s.Messages)
             .FirstOrDefaultAsync(s => s.Id == id, cancellationToken);
 
@@ -87,7 +92,10 @@ public class SessionsController : ControllerBase
             return NotFound(new { message = "Session not found." });
         }
 
-        return Ok(session.ToDto());
+        var voice = session.Scenario is null
+            ? null
+            : _voiceResolver.Resolve(session.Scenario, session.Scenario.Persona);
+        return Ok(session.ToDto(customerVoiceName: voice));
     }
 
     [HttpPost("{id:guid}/messages")]
@@ -173,19 +181,38 @@ public class SessionsController : ControllerBase
             var feedback = await _practiceSessionService.CompleteWithFeedbackAsync(session, cancellationToken);
             await _db.SaveChangesAsync(cancellationToken);
 
+            var linkedMeeting = await _db.MeetingSchedules
+                .AsNoTracking()
+                .Include(m => m.User)
+                .Include(m => m.Scenario)
+                .FirstOrDefaultAsync(m => m.SessionId == session.Id, cancellationToken);
+
             try
             {
-                var email = session.User?.Email;
-                if (!string.IsNullOrWhiteSpace(email))
+                if (linkedMeeting is null)
                 {
-                    await _feedbackNotifier.SendAsync(email, feedback, cancellationToken);
+                    await _feedbackNotifier.NotifyAsync(
+                        PostMeetingFeedbackContext.ForSession(session.User, feedback),
+                        cancellationToken);
+                }
+                else
+                {
+                    var isLiveJoin = MeetingVoiceCallService.IsLiveWorkerJoinMarker(linkedMeeting.AcsCallConnectionId);
+                    _logger.LogInformation(
+                        "Sending post-meeting notifications for linked meeting {MeetingId} session {SessionId} (liveJoin={LiveJoin}).",
+                        linkedMeeting.Id,
+                        session.Id,
+                        isLiveJoin);
+                    await _feedbackNotifier.NotifyAsync(
+                        PostMeetingFeedbackContext.ForMeeting(linkedMeeting, feedback, isLiveJoin),
+                        cancellationToken);
                 }
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(
                     ex,
-                    "Feedback was saved but could not be posted to Teams chat for session {SessionId}",
+                    "Feedback was saved but post-meeting notifications failed for session {SessionId}",
                     session.Id);
             }
 

@@ -420,7 +420,8 @@ public sealed class LiveAudioPipeline
                             }
                         }
                     },
-                    turnTts.Token).ConfigureAwait(false);
+                    turnTts.Token,
+                    _conversation.CustomerVoiceName).ConfigureAwait(false);
 
                 if (generation == Volatile.Read(ref playbackGeneration))
                 {

@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using WaiCoach.Api.Data;
 using WaiCoach.Api.DTOs.Admin;
 using WaiCoach.Api.Entities;
+using WaiCoach.Api.Services;
 
 namespace WaiCoach.Api.Controllers.Admin;
 
@@ -50,12 +51,18 @@ public class AdminPersonasController : ControllerBase
         CancellationToken cancellationToken)
     {
         if (!ModelState.IsValid) return ValidationProblem(ModelState);
+        if (!CustomerVoiceCatalog.IsValidGender(request.Gender))
+        {
+            return BadRequest(new { message = "Gender must be Male, Female, or Neutral." });
+        }
+
         if (request.RoleId.HasValue
             && !await _db.Roles.AnyAsync(r => r.Id == request.RoleId && r.IsActive, cancellationToken))
         {
             return BadRequest(new { message = "Role not found or inactive." });
         }
 
+        var gender = CustomerVoiceCatalog.NormalizeGender(request.Gender);
         var persona = new Persona
         {
             Id = Guid.NewGuid(),
@@ -63,6 +70,10 @@ public class AdminPersonasController : ControllerBase
             Title = request.Title.Trim(),
             Description = request.Description.Trim(),
             CommunicationStyle = request.CommunicationStyle?.Trim() ?? string.Empty,
+            Gender = gender,
+            VoiceName = string.IsNullOrWhiteSpace(request.VoiceName)
+                ? CustomerVoiceCatalog.VoiceForGender(gender)
+                : request.VoiceName.Trim(),
             RoleId = request.RoleId,
             IsActive = request.IsActive
         };
@@ -80,6 +91,10 @@ public class AdminPersonasController : ControllerBase
         CancellationToken cancellationToken)
     {
         if (!ModelState.IsValid) return ValidationProblem(ModelState);
+        if (!CustomerVoiceCatalog.IsValidGender(request.Gender))
+        {
+            return BadRequest(new { message = "Gender must be Male, Female, or Neutral." });
+        }
 
         var persona = await _db.Personas.Include(p => p.Role)
             .FirstOrDefaultAsync(p => p.Id == id, cancellationToken);
@@ -91,10 +106,15 @@ public class AdminPersonasController : ControllerBase
             return BadRequest(new { message = "Role not found." });
         }
 
+        var gender = CustomerVoiceCatalog.NormalizeGender(request.Gender);
         persona.Name = request.Name.Trim();
         persona.Title = request.Title.Trim();
         persona.Description = request.Description.Trim();
         persona.CommunicationStyle = request.CommunicationStyle?.Trim() ?? string.Empty;
+        persona.Gender = gender;
+        persona.VoiceName = string.IsNullOrWhiteSpace(request.VoiceName)
+            ? CustomerVoiceCatalog.VoiceForGender(gender)
+            : request.VoiceName.Trim();
         persona.RoleId = request.RoleId;
         persona.IsActive = request.IsActive;
         await _db.SaveChangesAsync(cancellationToken);
@@ -128,6 +148,8 @@ public class AdminPersonasController : ControllerBase
         Title = p.Title,
         Description = p.Description,
         CommunicationStyle = p.CommunicationStyle,
+        Gender = p.Gender,
+        VoiceName = p.VoiceName,
         RoleId = p.RoleId,
         RoleName = p.Role?.Name,
         IsActive = p.IsActive

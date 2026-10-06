@@ -89,12 +89,17 @@ internal static class LlmRequestFactory
     }
 
     /// <summary>
-    /// Azure OpenAI looks up the deployment name, not the public model label.
-    /// Classic path: /openai/deployments/{deployment}/chat/completions
+    /// Classic Azure OpenAI uses /openai/deployments/{deployment}/chat/completions.
+    /// Foundry / unified v1 endpoints use {endpoint}/chat/completions with model in the body.
     /// </summary>
-    private static string BuildAzureChatCompletionsUrl(AzureOpenAIOptions azure)
+    internal static string BuildAzureChatCompletionsUrl(AzureOpenAIOptions azure)
     {
         var endpoint = azure.Endpoint.TrimEnd('/');
+        if (endpoint.EndsWith("/openai/v1", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"{endpoint}/chat/completions";
+        }
+
         var resourceRoot = endpoint
             .Replace("/openai/v1", string.Empty, StringComparison.OrdinalIgnoreCase)
             .TrimEnd('/');

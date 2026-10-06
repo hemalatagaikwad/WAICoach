@@ -21,6 +21,20 @@ public class UpsertRoleRequest
     public bool IsActive { get; set; } = true;
 }
 
+public class CustomerGenderOptionDto
+{
+    public string Code { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public string DefaultVoiceName { get; set; } = string.Empty;
+}
+
+public class CustomerVoiceOptionDto
+{
+    public string VoiceName { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public string Gender { get; set; } = string.Empty;
+}
+
 public class PersonaDto
 {
     public Guid Id { get; set; }
@@ -28,6 +42,8 @@ public class PersonaDto
     public string Title { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
     public string CommunicationStyle { get; set; } = string.Empty;
+    public string Gender { get; set; } = "Neutral";
+    public string? VoiceName { get; set; }
     public Guid? RoleId { get; set; }
     public string? RoleName { get; set; }
     public bool IsActive { get; set; }
@@ -46,6 +62,12 @@ public class UpsertPersonaRequest
 
     [MaxLength(500)]
     public string CommunicationStyle { get; set; } = string.Empty;
+
+    [MaxLength(20)]
+    public string Gender { get; set; } = "Neutral";
+
+    [MaxLength(100)]
+    public string? VoiceName { get; set; }
 
     public Guid? RoleId { get; set; }
     public bool IsActive { get; set; } = true;

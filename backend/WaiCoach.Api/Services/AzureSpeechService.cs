@@ -143,18 +143,26 @@ public class AzureSpeechService : ISpeechService
 
     public Task<byte[]> TextToSpeechAsync(
         string text,
-        CancellationToken cancellationToken = default)
-        => SynthesizeAsync(text, SpeechSynthesisOutputFormat.Audio16Khz32KBitRateMonoMp3, cancellationToken);
+        CancellationToken cancellationToken = default,
+        string? voiceName = null)
+        => SynthesizeAsync(text, SpeechSynthesisOutputFormat.Audio16Khz32KBitRateMonoMp3, cancellationToken, voiceName);
 
     public Task<byte[]> TextToSpeechWavAsync(
         string text,
-        CancellationToken cancellationToken = default)
-        => SynthesizeAsync(text, SpeechSynthesisOutputFormat.Riff16Khz16BitMonoPcm, cancellationToken, fasterSpokenRate: true);
+        CancellationToken cancellationToken = default,
+        string? voiceName = null)
+        => SynthesizeAsync(
+            text,
+            SpeechSynthesisOutputFormat.Riff16Khz16BitMonoPcm,
+            cancellationToken,
+            voiceName,
+            fasterSpokenRate: true);
 
     private async Task<byte[]> SynthesizeAsync(
         string text,
         SpeechSynthesisOutputFormat format,
         CancellationToken cancellationToken,
+        string? voiceName = null,
         bool fasterSpokenRate = false)
     {
         EnsureConfigured();
@@ -167,13 +175,14 @@ public class AzureSpeechService : ISpeechService
         try
         {
             var speechConfig = CreateSpeechConfig();
-            speechConfig.SpeechSynthesisVoiceName = _options.VoiceName;
+            speechConfig.SpeechSynthesisVoiceName = ResolveVoiceName(voiceName);
             speechConfig.SetSpeechSynthesisOutputFormat(format);
 
             using var synthesizer = new SpeechSynthesizer(speechConfig, null);
             cancellationToken.ThrowIfCancellationRequested();
             var spoken = text.Trim();
-            using var result = await SpeakAsync(synthesizer, spoken, fasterSpokenRate).ConfigureAwait(false);
+            var effectiveVoice = ResolveVoiceName(voiceName);
+            using var result = await SpeakAsync(synthesizer, spoken, effectiveVoice, fasterSpokenRate).ConfigureAwait(false);
 
             switch (result.Reason)
             {
@@ -213,9 +222,13 @@ public class AzureSpeechService : ISpeechService
         }
     }
 
+    private string ResolveVoiceName(string? voiceName)
+        => string.IsNullOrWhiteSpace(voiceName) ? _options.VoiceName : voiceName.Trim();
+
     private async Task<SpeechSynthesisResult> SpeakAsync(
         SpeechSynthesizer synthesizer,
         string spoken,
+        string voiceName,
         bool fasterSpokenRate)
     {
         if (!fasterSpokenRate)
@@ -224,7 +237,7 @@ public class AzureSpeechService : ISpeechService
         }
 
         var ssml = await synthesizer
-            .SpeakSsmlAsync(BuildFasterSpeechSsml(spoken, _options.VoiceName, _options.Language))
+            .SpeakSsmlAsync(BuildFasterSpeechSsml(spoken, voiceName, _options.Language))
             .ConfigureAwait(false);
 
         if (ssml.Reason == ResultReason.SynthesizingAudioCompleted && ssml.AudioData is { Length: > 0 })

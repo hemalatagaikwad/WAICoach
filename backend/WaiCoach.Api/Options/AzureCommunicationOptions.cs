@@ -21,7 +21,7 @@ public class AzureCommunicationOptions
     public string CallerDisplayName { get; set; } = "WAI Coach";
 
     /// <summary>Start joining the calendar Teams meeting this many minutes before ScheduledAt.</summary>
-    public int JoinLeadMinutes { get; set; } = 15;
+    public int JoinLeadMinutes { get; set; } = 0;
 
     /// <summary>Keep trying to join the calendar meeting this many minutes after ScheduledAt.</summary>
     public int JoinWindowMinutes { get; set; } = 90;

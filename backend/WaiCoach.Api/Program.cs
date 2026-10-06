@@ -37,6 +37,7 @@ builder.Services.AddDbContext<WaiCoachDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
 
 builder.Services.AddSingleton<ISpeechService, AzureSpeechService>();
+builder.Services.AddSingleton<IScenarioVoiceResolver, ScenarioVoiceResolver>();
 builder.Services.AddSingleton<CallAudioCache>();
 builder.Services.AddSingleton<IMeetingVoiceCallService, MeetingVoiceCallService>();
 builder.Services.AddHostedService<MeetingCallJoinWorker>();
@@ -49,6 +50,8 @@ builder.Services.AddHttpClient<ITeamsFeedbackNotifier, TeamsFeedbackNotifier>(cl
 {
     client.Timeout = TimeSpan.FromSeconds(15);
 });
+builder.Services.AddScoped<ITeamsMeetingChatNotifier, TeamsMeetingChatNotifier>();
+builder.Services.AddScoped<IPostMeetingFeedbackNotifier, PostMeetingFeedbackNotifier>();
 builder.Services.AddHttpClient<ILiveMediaWorkerNotifier, LiveMediaWorkerNotifier>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(30);

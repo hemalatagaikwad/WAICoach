@@ -1,93 +1,169 @@
-# WAI Coach — Basic POC
+# WAI Coach
 
-AI-powered role-play coaching POC. An employee practices a fictional customer conversation with Claude acting as the customer persona, then receives structured feedback.
+AI-powered role-play coaching platform for professional communication practice. Employees rehearse realistic customer conversations with an AI persona, then receive structured feedback scored against Golden Rules.
 
-## Scope
+WAI Coach supports **text chat**, **browser voice practice**, **Microsoft Teams meetings**, and **live two-way audio** inside Teams — all driven by the same scenario configuration (role, difficulty, persona, objective, and rubric).
 
-Included:
-- Dashboard
-- Scenario selection (Project Manager / Project Kickoff / Green)
-- Chat-based AI customer conversation
-- Voice practice (Azure Speech STT/TTS) on a separate screen, reusing the same conversation API
-- Session transcript storage
-- Claude-powered feedback (score, sentiment, strengths, improvements, Golden Rules)
+---
 
-Not included (by design):
-- Teams / Graph / Bot
-- Notifications, gamification, leaderboards
-- HRMS / manager dashboard / multi-role auth
+## Features
+
+### Learner experience
+
+| Feature | Description |
+| --- | --- |
+| **Dashboard** | Session stats and progress overview |
+| **Scenario selection** | Choose role, scenario, and difficulty (Green / Amber / Red) |
+| **Text practice** | Chat with an AI customer persona; full transcript is stored |
+| **Voice practice** | Browser microphone → Azure Speech STT → same conversation API → TTS playback |
+| **Structured feedback** | Score, sentiment, strengths, improvements, and Golden Rules scorecard |
+| **Teams meetings** | Join scheduled coaching sessions from Outlook / Teams calendar |
+| **Join live** | WAI Coach joins the Teams meeting with live audio and speaks as the customer |
+
+### Admin portal (`/admin`)
+
+| Area | Capabilities |
+| --- | --- |
+| **Scenarios** | Create and manage practice scenarios with personas, rubrics, and Golden Rules |
+| **Participants** | Manage learners and bulk import |
+| **Enrollments** | Assign scenarios to participants |
+| **Meetings** | Schedule Teams calendar meetings linked to a scenario |
+| **Sessions & feedback** | Review practice history and evaluation results |
+| **Reports & exports** | Usage summaries and CSV exports |
+| **Masters** | Roles, personas, rubrics, difficulties |
+
+### Optional integrations
+
+- **Microsoft Graph** — calendar events, meeting join, calling callbacks
+- **Azure Communication Services** — one-to-one coach calls (Call learner)
+- **Teams Live Media Worker** — real-time PCM audio inside Teams meetings (Windows x64 VM)
+- **RAG / knowledge bases** — optional company document retrieval for scenario-aware replies
+
+---
+
+## How it works
+
+### Scenario-driven AI
+
+Every practice session is tied to a **Scenario** that defines:
+
+- **Role** — the employee role being coached (e.g. Project Manager)
+- **Difficulty** — Green (supportive), Amber (demanding), or Red (skeptical)
+- **Persona** — the fictional customer (name, role, personality)
+- **Objective** — what the learner should achieve
+- **Golden Rules** — criteria used in feedback evaluation
+- **System prompt** — additional in-character guidance
+
+The same scenario parameters power text chat, voice practice, and live Teams conversations.
+
+### Practice flow (text or voice)
+
+```
+Select scenario → Start session → AI customer opening line
+    → Learner responds → AI reply (in character)
+    → End session → Feedback generated from transcript + Golden Rules
+```
+
+### Teams meeting + Join live flow
+
+```
+Admin schedules meeting (participant + scenario)
+    → Calendar event created in Microsoft 365
+    → Learner joins Teams meeting
+    → Click "Join live"
+    → API starts practice session using scenario parameters
+    → Teams Live Media Worker joins meeting audio (when configured)
+    → STT → Conversation AI → TTS loop
+    → Meeting ends → Feedback saved
+```
+
+**Example scenario (seeded):** *Project Kickoff — First Impressions & Trust Building*  
+Role: Project Manager · Difficulty: Green · Customer: John Smith, VP of Technology
+
+---
 
 ## Solution structure
 
 ```
 WAICoach/
-  backend/
-    WaiCoach.sln
-    WaiCoach.Api/
-      Controllers/
-      Data/
-      DTOs/
-      Entities/
-      Options/
-      Services/
-  frontend/
-    src/
-      api/
-      components/
-      pages/
-      types/
-  README.md
+├── backend/
+│   ├── WaiCoach.sln
+│   ├── WaiCoach.Api/                  # ASP.NET Core 8 REST API
+│   ├── WaiCoach.TeamsLiveMediaWorker/ # Teams live audio worker (Windows x64)
+│   ├── WaiCoach.Api.Tests/
+│   ├── WaiCoach.TeamsLiveMediaWorker.Tests/
+│   ├── TEAMS_CALENDAR_SETUP.md        # Graph calendar setup guide
+│   └── TEAMS_LIVE_MEDIA_PHASE1.md     # Live media worker setup guide
+├── frontend/                          # React 19 + Vite + MUI
+│   └── src/
+│       ├── pages/                     # Learner UI
+│       ├── admin/                     # Admin portal
+│       ├── api/                       # API client
+│       └── components/
+└── README.md
 ```
+
+---
 
 ## Prerequisites
 
-- .NET 8 SDK
-- Node.js 18+ and npm
-- SQL Server LocalDB (or SQL Server)
-- OpenRouter API key
-- Azure AI Speech resource (for STT/TTS test endpoints)
+| Requirement | Version / notes |
+| --- | --- |
+| .NET SDK | 8.0+ |
+| Node.js | 18+ |
+| npm | Latest LTS recommended |
+| SQL Server | LocalDB (default) or SQL Server / Express |
+| LLM | OpenRouter API key **or** Azure OpenAI endpoint |
+| Azure Speech | Required for voice and live audio (STT/TTS) |
+| Microsoft Graph | Optional — for Teams calendar and calling |
+| Windows x64 VM | Required only for Teams Live Media Worker |
 
-## 1. Configure the OpenRouter API key
+---
 
-Never put the key in React/frontend code. Configure it only on the backend.
+## Configuration
 
-### Option A — User secrets (recommended for local POC)
+**Never commit API keys, client secrets, or connection strings to source control.** Use [ASP.NET user secrets](https://learn.microsoft.com/en-us/aspnet/core/security/app-secrets), environment variables, or a local gitignored file such as `appsettings.Development.local.json`.
+
+### Database
+
+Default connection string in `backend/WaiCoach.Api/appsettings.json`:
+
+```
+Server=(localdb)\mssqllocaldb;Database=WaiCoachDb;Trusted_Connection=True;MultipleActiveResultSets=true;TrustServerCertificate=True
+```
+
+Migrations apply automatically on API startup. To apply manually:
+
+```powershell
+cd backend\WaiCoach.Api
+dotnet ef database update
+```
+
+**Seeded demo data:**
+
+- User: Alex Morgan (`alex.morgan@example.com`) — Project Manager
+- Scenario: Project Kickoff — First Impressions & Trust Building (Green)
+
+### LLM (conversation + feedback)
+
+Configure **either** OpenRouter **or** Azure OpenAI. The API uses whichever is configured via `LlmRequestFactory`.
+
+**OpenRouter (user secrets):**
 
 ```powershell
 cd backend\WaiCoach.Api
 dotnet user-secrets set "OpenRouter:ApiKey" "YOUR_OPENROUTER_API_KEY"
 ```
 
-### Option B — Environment variable
+**Azure OpenAI (user secrets):**
 
 ```powershell
-$env:OpenRouter__ApiKey = "YOUR_OPENROUTER_API_KEY"
+dotnet user-secrets set "AzureOpenAI:ApiKey" "YOUR_AZURE_OPENAI_KEY"
+dotnet user-secrets set "AzureOpenAI:Endpoint" "https://YOUR_RESOURCE.openai.azure.com/openai/v1"
+dotnet user-secrets set "AzureOpenAI:Model" "YOUR_DEPLOYMENT_NAME"
 ```
 
-Optional settings in `appsettings.json`:
-
-```json
-"OpenRouter": {
-  "ApiKey": "",
-  "Model": "openrouter/free",
-  "MaxTokens": 1024,
-  "BaseUrl": "https://openrouter.ai/api/v1"
-}
-```
-
-## 1b. Configure Azure Speech (backend only)
-
-Never put Azure Speech keys in React. Use user secrets / environment variables.
-
-**NuGet package:**
-
-```powershell
-dotnet add package Microsoft.CognitiveServices.Speech
-```
-
-(Already referenced in `WaiCoach.Api.csproj`.)
-
-**User secrets:**
+### Azure Speech (voice + live audio)
 
 ```powershell
 cd backend\WaiCoach.Api
@@ -95,171 +171,235 @@ dotnet user-secrets set "AzureSpeech:SubscriptionKey" "YOUR_AZURE_SPEECH_KEY"
 dotnet user-secrets set "AzureSpeech:Region" "eastus"
 ```
 
-**Environment variables:**
+Also configure the same keys on the **Teams Live Media Worker** when running live Teams audio.
+
+### Microsoft Graph (Teams calendar & calling — optional)
+
+See [backend/TEAMS_CALENDAR_SETUP.md](backend/TEAMS_CALENDAR_SETUP.md) and [backend/QUICK_REFERENCE.txt](backend/QUICK_REFERENCE.txt).
 
 ```powershell
-$env:AzureSpeech__SubscriptionKey = "YOUR_AZURE_SPEECH_KEY"
-$env:AzureSpeech__Region = "eastus"
+dotnet user-secrets set "MicrosoftGraph:TenantId" "YOUR_TENANT_ID"
+dotnet user-secrets set "MicrosoftGraph:ClientId" "YOUR_CLIENT_ID"
+dotnet user-secrets set "MicrosoftGraph:ClientSecret" "YOUR_CLIENT_SECRET"
+dotnet user-secrets set "MicrosoftGraph:Enabled" "true"
 ```
 
-**appsettings placeholders:**
+For calling callbacks during local development, expose the API with a tunnel (e.g. ngrok) and set `MicrosoftGraph:CallbackBaseUrl`.
+
+### Teams Live Media Worker (optional)
+
+See [backend/TEAMS_LIVE_MEDIA_PHASE1.md](backend/TEAMS_LIVE_MEDIA_PHASE1.md) for certificate, FQDN, port, and Windows x64 requirements.
+
+Set on the API:
 
 ```json
-"AzureSpeech": {
-  "SubscriptionKey": "",
-  "Region": "eastus",
-  "Language": "en-US",
-  "VoiceName": "en-US-JennyNeural"
+"LiveMediaWorker": {
+  "NotifyUrl": "http://YOUR_WORKER_HOST:5290"
 }
 ```
 
-**Test endpoints (Swagger / Postman):**
+### Frontend environment
 
-| Method | Route | Body |
-|--------|-------|------|
-| POST | `/api/voice/speech-to-text` | `multipart/form-data` field `audio` (prefer WAV PCM 16-bit 16 kHz mono) |
-| POST | `/api/voice/text-to-speech` | `{ "text": "Hello from WAI Coach" }` → JSON with `audioBase64` |
-| POST | `/api/voice/text-to-speech/raw` | same JSON → downloads `audio/mpeg` |
+Create or edit `frontend/.env.development`:
 
-## 2. Create / update the database
-
-Connection string (default LocalDB):
-
-```
-Server=(localdb)\mssqllocaldb;Database=WaiCoachDb;Trusted_Connection=True;MultipleActiveResultSets=true;TrustServerCertificate=True
+```env
+VITE_API_BASE_URL=
 ```
 
-Update `backend/WaiCoach.Api/appsettings.json` if you use a different SQL Server instance.
+Leave `VITE_API_BASE_URL` empty to use the Vite dev proxy to `http://localhost:5288`.
 
-Migrations apply automatically on API startup (`Database.Migrate()`).
+For Teams tab embedding, also configure:
 
-To apply manually:
+```env
+VITE_TEAMS_APP_ID=
+VITE_TEAMS_BOT_ID=
+VITE_TEAMS_TAB_ENTITY_ID=voicePractice
+VITE_TEAMS_TAB_BASE_URL=https://your-public-dev-tunnel:5173
+```
+
+---
+
+## Running locally
+
+### 1. Start the database
+
+```powershell
+sqllocaldb start MSSQLLocalDB
+```
+
+If LocalDB is unavailable, use SQL Express and update `ConnectionStrings:DefaultConnection`.
+
+### 2. Start the API
 
 ```powershell
 cd backend\WaiCoach.Api
-dotnet ef database update
-```
-
-Seeded data:
-- Demo user: Alex Morgan (`alex.morgan@example.com`)
-- Scenario: Project Kickoff — First Impressions & Trust Building (Green)
-
-## 3. Run the backend
-
-```powershell
-# Terminal 1 — ensure SQL is available first (LocalDB example)
-sqllocaldb start MSSQLLocalDB
-
-# If LocalDB fails on your machine, start SQL Express (Admin PowerShell) and update ConnectionStrings:DefaultConnection to:
-# Server=.\\SQLEXPRESS;Database=WaiCoachDb;Trusted_Connection=True;MultipleActiveResultSets=true;TrustServerCertificate=True
-
-cd D:\WAICoach\backend\WaiCoach.Api
-dotnet user-secrets set "OpenRouter:ApiKey" "YOUR_OPENROUTER_API_KEY"
 dotnet run --launch-profile http
 ```
 
-API: `http://localhost:5288`  
-Swagger: `http://localhost:5288/swagger`
+| Service | URL |
+| --- | --- |
+| API | http://localhost:5288 |
+| Swagger | http://localhost:5288/swagger |
 
-### API endpoints
-
-| Method | Route | Description |
-|--------|-------|-------------|
-| GET | `/api/dashboard/stats` | Basic session statistics |
-| GET | `/api/scenarios` | List scenarios |
-| POST | `/api/sessions` | Create practice session |
-| GET | `/api/sessions/{id}` | Get session + transcript |
-| POST | `/api/sessions/{id}/messages` | Send user message, get AI reply |
-| POST | `/api/sessions/{id}/complete` | End session + generate feedback |
-| GET | `/api/sessions/{id}/feedback` | Get stored feedback |
-
-## 4. Run the frontend
+### 3. Start the frontend
 
 ```powershell
-# Terminal 2
-cd D:\WAICoach\frontend
+cd frontend
 npm install
 npm run dev
 ```
 
-App: `http://localhost:5173`
+| App | URL |
+| --- | --- |
+| Learner UI | http://localhost:5173 |
+| Admin portal | http://localhost:5173/admin |
 
-Frontend env (`frontend/.env` / `.env.development`):
+### 4. (Optional) Start the Teams Live Media Worker
 
-```
-VITE_API_BASE_URL=
-```
-
-Empty `VITE_API_BASE_URL` uses the Vite `/api` proxy to `http://localhost:5288` (recommended).  
-CORS is also enabled on the API for `http://localhost:5173` if you set an absolute API URL instead.
-
-## 5. Manual integration test procedure (STEP 4)
-
-1. Confirm API is up: open `http://localhost:5288/swagger`.
-2. Confirm UI is up: open `http://localhost:5173/dashboard`.
-3. **GET scenarios** — go to `/scenarios` and confirm Project Kickoff (Green) loads.
-4. **Create session** — click **Start Practice**. You should land on `/practice/{sessionId}` with an opening AI customer message from John Smith.
-5. **Send employee message** — type a kickoff reply and click **Send** (button disabled while waiting).
-6. **Receive AI customer response** — loading indicator shows, then the AI reply appears in chat.
-7. **Store both messages** — refresh the practice page; both User and AI messages remain (loaded via `GET /api/sessions/{id}`).
-8. **End session** — click **End Session**.
-9. **Generate feedback** — API runs Claude evaluation and stores Feedback.
-10. **Retrieve + display feedback** — UI navigates to `/feedback/{sessionId}` and shows score, sentiment, strengths, improvements, Golden Rules scorecard.
-
-Optional API-only checks (PowerShell):
+Requires Windows x64, certificate, and network configuration. See [TEAMS_LIVE_MEDIA_PHASE1.md](backend/TEAMS_LIVE_MEDIA_PHASE1.md).
 
 ```powershell
-# 1) Scenarios
-Invoke-RestMethod http://localhost:5288/api/scenarios
-
-# 2) Create session (replace scenario id from step 1)
-$session = Invoke-RestMethod -Method Post -Uri http://localhost:5288/api/sessions -ContentType 'application/json' -Body '{"scenarioId":"22222222-2222-2222-2222-222222222222"}'
-$session.id
-
-# 3-5) Send message + AI reply + persistence
-$msg = Invoke-RestMethod -Method Post -Uri "http://localhost:5288/api/sessions/$($session.id)/messages" -ContentType 'application/json' -Body '{"message":"Thanks for joining. What mattered most in your last vendor engagement?"}'
-$msg
-
-# 6-8) Complete + feedback
-$feedback = Invoke-RestMethod -Method Post -Uri "http://localhost:5288/api/sessions/$($session.id)/complete"
-$stored = Invoke-RestMethod "http://localhost:5288/api/sessions/$($session.id)/feedback"
-$stored
+cd backend\WaiCoach.TeamsLiveMediaWorker
+dotnet run
 ```
 
-## 6. Manual voice test procedure
+Worker listens on port **5290** and waits for Join live notifications from the API.
 
-Requires `AzureSpeech:SubscriptionKey` and `AzureSpeech:Region` (section 1b). Use Chrome or Edge on
-`http://localhost:5173` — browsers only grant microphone access on `localhost` or HTTPS.
+---
 
-1. Go to `/scenarios` and click **Start Voice Practice**. You land on `/voice-practice/{sessionId}`
-   with the opening AI customer message in the transcript and status `IDLE`.
-2. Click **Start Speaking** and allow the microphone prompt. Status becomes `LISTENING`.
-3. Speak one or two sentences, then click **Stop Speaking**.
-4. Status `PROCESSING` — the recording is converted to 16 kHz mono PCM WAV in the browser and sent to
-   `POST /api/voice/speech-to-text`. The recognized text appears as "You said: ...".
-5. Status `AI_THINKING` — the text goes to the existing `POST /api/sessions/{id}/messages`, so the
-   customer reply and full history are stored exactly like the text chat.
-6. Status `PLAYING` — the reply is synthesized via `POST /api/voice/text-to-speech` and plays
-   automatically. If the browser blocks autoplay, a **Play response** button appears.
-7. Status returns to `IDLE`. Repeat steps 2–6; the AI remembers earlier turns.
-8. Click **End Session** to generate feedback and navigate to `/feedback/{sessionId}`.
+## User flows
 
-Voice states: `IDLE`, `LISTENING`, `PROCESSING`, `AI_THINKING`, `PLAYING`, `ERROR`, `ENDED`.
+### Text practice
 
-## Architecture notes
+1. Open http://localhost:5173/scenarios
+2. Select a scenario and click **Start Practice**
+3. Chat with the AI customer on `/practice/{sessionId}`
+4. Click **End Session** → view feedback at `/feedback/{sessionId}`
 
-- `IConversationAiService` handles in-character customer replies.
-- `IFeedbackAiService` evaluates the full transcript with a separate prompt and returns structured JSON.
-- Claude is called only from the ASP.NET backend via HTTPS.
-- Controllers stay thin; EF Core persists users, scenarios, sessions, messages, and feedback.
+### Voice practice
+
+1. From `/scenarios`, click **Start Voice Practice**
+2. Allow microphone access (Chrome/Edge on `localhost`)
+3. **Start Speaking** → speak → **Stop Speaking**
+4. The app transcribes speech, sends it to the conversation API, and plays the AI reply
+5. **End Session** to generate feedback
+
+Voice states: `IDLE` → `LISTENING` → `PROCESSING` → `AI_THINKING` → `PLAYING`
+
+### Teams meeting with Join live
+
+1. Admin: `/admin/meetings` → schedule a meeting (participant + scenario)
+2. Learner: join the Teams meeting from calendar
+3. Open the meeting join page or admin/learner UI → click **Join live**
+4. WAI Coach starts a session using the meeting's scenario and joins live audio (when the worker is configured)
+5. Speak naturally; the AI customer responds in voice
+6. End the meeting → feedback is generated from the stored transcript
+
+---
+
+## API overview
+
+### Core practice
+
+| Method | Route | Description |
+| --- | --- | --- |
+| GET | `/api/scenarios` | List available scenarios |
+| POST | `/api/sessions` | Create practice session |
+| GET | `/api/sessions/{id}` | Get session and transcript |
+| POST | `/api/sessions/{id}/messages` | Send learner message, get AI reply |
+| POST | `/api/sessions/{id}/complete` | End session and generate feedback |
+| GET | `/api/sessions/{id}/feedback` | Get stored feedback |
+
+### Voice
+
+| Method | Route | Description |
+| --- | --- | --- |
+| POST | `/api/voice/speech-to-text` | Upload audio → transcript |
+| POST | `/api/voice/text-to-speech` | Text → base64 audio |
+| POST | `/api/voice/text-to-speech/raw` | Text → MPEG download |
+
+### Meetings
+
+| Method | Route | Description |
+| --- | --- | --- |
+| POST | `/api/meetings` | Schedule a Teams meeting |
+| GET | `/api/meetings/{id}` | Get meeting details |
+| POST | `/api/meetings/{id}/join-live` | Start session + join live Teams audio |
+| POST | `/api/meetings/{id}/call-learner` | One-to-one ACS coach call |
+| POST | `/api/meetings/{id}/connect-ai` | Add AI to meeting (speak-only) |
+| POST | `/api/meetings/{id}/complete` | Mark meeting complete |
+
+Admin routes are under `/api/admin/*`. Full details are available in Swagger.
+
+---
+
+## Architecture
+
+```
+┌─────────────┐     ┌──────────────────┐     ┌─────────────────────┐
+│  React UI   │────▶│   WaiCoach.Api   │────▶│  SQL Server (EF)    │
+│  (Vite)     │     │  ASP.NET Core 8  │     │  Scenarios, Sessions│
+└─────────────┘     └────────┬─────────┘     └─────────────────────┘
+                             │
+              ┌──────────────┼──────────────┐
+              ▼              ▼              ▼
+     ┌────────────┐  ┌─────────────┐  ┌──────────────┐
+     │ OpenRouter │  │ Azure Speech│  │ MS Graph /   │
+     │ Azure OAI  │  │ STT + TTS   │  │ ACS Calling  │
+     └────────────┘  └─────────────┘  └──────────────┘
+                             │
+                             ▼
+                  ┌──────────────────────┐
+                  │ TeamsLiveMediaWorker │
+                  │ STT → API → TTS loop │
+                  │ (Windows x64, Teams) │
+                  └──────────────────────┘
+```
+
+**Key services:**
+
+- `ConversationAiService` — in-character customer replies using scenario parameters
+- `FeedbackAiService` — transcript evaluation against Golden Rules
+- `PracticeSessionService` — session lifecycle, messages, and feedback
+- `MeetingVoiceCallService` — Teams/ACS calling and Join live orchestration
+- `LiveAudioPipeline` (worker) — real-time Teams PCM audio loop
+
+The live worker does **not** implement a separate AI engine. It sends transcripts to the existing API conversation endpoints so text, voice, and live modes share the same logic.
+
+---
+
+## Running tests
+
+```powershell
+cd backend
+dotnet test WaiCoach.sln
+```
+
+---
 
 ## Troubleshooting
 
-- **API key missing**: set `OpenRouter:ApiKey` via user secrets.
-- **Database errors**: start LocalDB (`sqllocaldb start MSSQLLocalDB`) or SQL Express, then verify `ConnectionStrings:DefaultConnection`.
-- **CORS / network errors**: keep frontend on port `5173`; leave `VITE_API_BASE_URL` empty to use the Vite proxy, or point it at `http://localhost:5288`.
-- **Empty feedback JSON parse errors**: check backend logs for OpenRouter response content.
-- **Voice: "Azure Speech is not configured"**: set `AzureSpeech:SubscriptionKey` / `AzureSpeech:Region` and restart the API.
-- **Voice: microphone blocked**: use `http://localhost:5173` (not a LAN IP) and reset the site's microphone permission.
-- **Voice: no speech recognized**: speak for at least a second; very short clips are rejected before upload.
-- **Voice: audio does not autoplay**: click **Play response**; Chrome requires prior interaction with the page.
+| Issue | Fix |
+| --- | --- |
+| **LLM not configured** | Set `OpenRouter:ApiKey` or `AzureOpenAI:ApiKey` + `Endpoint` via user secrets |
+| **Database errors** | Start LocalDB or SQL Express; verify `ConnectionStrings:DefaultConnection` |
+| **CORS / network errors** | Keep frontend on port 5173; leave `VITE_API_BASE_URL` empty for the Vite proxy |
+| **Azure Speech not configured** | Set `AzureSpeech:SubscriptionKey` and `Region`; restart the API |
+| **Microphone blocked** | Use `http://localhost:5173` (not a LAN IP); reset browser microphone permission |
+| **Join live fails (503)** | Check Teams Live Media Worker is running, ports are open, and certificate/FQDN match — see [TEAMS_LIVE_MEDIA_PHASE1.md](backend/TEAMS_LIVE_MEDIA_PHASE1.md) |
+| **Calendar events not created** | Verify Graph credentials and admin consent — see [TEAMS_CALENDAR_SETUP.md](backend/TEAMS_CALENDAR_SETUP.md) |
+| **Empty feedback / JSON errors** | Check API logs for LLM response errors |
+
+---
+
+## Related documentation
+
+- [Teams calendar setup](backend/TEAMS_CALENDAR_SETUP.md)
+- [Teams live media worker setup](backend/TEAMS_LIVE_MEDIA_PHASE1.md)
+- [Azure AD quick reference](backend/QUICK_REFERENCE.txt)
+
+---
+
+## License
+
+Internal / proprietary — contact the project maintainers for usage terms.

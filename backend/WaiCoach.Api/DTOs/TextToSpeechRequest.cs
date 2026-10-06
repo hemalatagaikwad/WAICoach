@@ -8,4 +8,7 @@ public class TextToSpeechRequest
     [MinLength(1)]
     [MaxLength(2000)]
     public string Text { get; set; } = string.Empty;
+
+    [MaxLength(100)]
+    public string? VoiceName { get; set; }
 }

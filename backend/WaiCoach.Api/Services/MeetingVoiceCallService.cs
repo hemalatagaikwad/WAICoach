@@ -6,6 +6,7 @@ using Azure.Messaging;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using WaiCoach.Api.Data;
+using WaiCoach.Api.DTOs;
 using WaiCoach.Api.Entities;
 using WaiCoach.Api.Options;
 
@@ -30,6 +31,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
     private readonly AzureSpeechOptions _speechOptions;
     private readonly CallAudioCache _audioCache;
     private readonly ISpeechService _speechService;
+    private readonly IScenarioVoiceResolver _voiceResolver;
     private readonly ILiveMediaWorkerNotifier _liveWorker;
     private readonly ILogger<MeetingVoiceCallService> _logger;
     private readonly ConcurrentDictionary<Guid, CallRuntime> _runtimes = new();
@@ -50,6 +52,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         IOptions<AzureSpeechOptions> speechOptions,
         CallAudioCache audioCache,
         ISpeechService speechService,
+        IScenarioVoiceResolver voiceResolver,
         ILiveMediaWorkerNotifier liveWorker,
         ILogger<MeetingVoiceCallService> logger)
     {
@@ -59,6 +62,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         _speechOptions = speechOptions.Value;
         _audioCache = audioCache;
         _speechService = speechService;
+        _voiceResolver = voiceResolver;
         _liveWorker = liveWorker;
         _logger = logger;
         if (_acs.Enabled)
@@ -684,10 +688,11 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<WaiCoachDbContext>();
         var sessions = scope.ServiceProvider.GetRequiredService<IPracticeSessionService>();
-        var feedbackNotifier = scope.ServiceProvider.GetRequiredService<ITeamsFeedbackNotifier>();
+        var feedbackNotifier = scope.ServiceProvider.GetRequiredService<IPostMeetingFeedbackNotifier>();
 
         var meeting = await db.MeetingSchedules
             .Include(m => m.User)
+            .Include(m => m.Scenario)
             .Include(m => m.PracticeSession)
                 .ThenInclude(s => s!.Messages)
             .Include(m => m.PracticeSession)
@@ -717,6 +722,8 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             await runtime.Speech.DisposeAsync();
         }
 
+        var isLiveJoin = IsLiveWorkerJoinMarker(callId)
+            || IsLiveWorkerJoinMarker(meeting.AcsCallConnectionId);
         meeting.AcsCallConnectionId = null;
         meeting.UpdatedAt = DateTime.UtcNow;
 
@@ -744,24 +751,32 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         meeting.Status = "Completed";
         await db.SaveChangesAsync(cancellationToken);
 
-        if (generatedFeedback is not null)
+        var feedbackToNotify = generatedFeedback ?? session?.Feedback?.ToDto();
+        if (feedbackToNotify is not null)
         {
             try
             {
-                var email = meeting.User?.Email;
-                if (!string.IsNullOrWhiteSpace(email))
-                {
-                    await feedbackNotifier.SendAsync(email, generatedFeedback, cancellationToken);
-                }
+                _logger.LogInformation(
+                    "Sending post-meeting notifications for meeting {MeetingId} session {SessionId}.",
+                    meetingId,
+                    feedbackToNotify.SessionId);
+                await feedbackNotifier.NotifyAsync(
+                    PostMeetingFeedbackContext.ForMeeting(meeting, feedbackToNotify, isLiveJoin),
+                    cancellationToken);
             }
             catch (Exception ex)
             {
-                // Feedback remains available in the application even if Teams delivery fails.
                 _logger.LogWarning(
                     ex,
-                    "Feedback was saved but could not be posted to Teams chat for meeting {MeetingId}",
+                    "Feedback was saved but post-meeting notifications failed for meeting {MeetingId}",
                     meetingId);
             }
+        }
+        else
+        {
+            _logger.LogWarning(
+                "Meeting {MeetingId} ended without feedback; skipping email and Teams chat notifications.",
+                meetingId);
         }
     }
 
@@ -785,7 +800,8 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             var sessions = scope.ServiceProvider.GetRequiredService<IPracticeSessionService>();
 
             var meeting = await db.MeetingSchedules
-                .Include(m => m.Scenario)
+                .Include(m => m.Scenario!)
+                    .ThenInclude(s => s.Persona)
                 .Include(m => m.PracticeSession)
                     .ThenInclude(s => s!.Messages)
                 .SingleOrDefaultAsync(m => m.Id == meetingId);
@@ -802,7 +818,10 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             }
 
             var (_, ai) = await sessions.ReplyToUserAsync(meeting.PracticeSession, text, spokenTurn: true);
-            var playTask = PlayAsync(meeting.Id, meeting.AcsCallConnectionId, ai.Message, CancellationToken.None);
+            var voice = meeting.Scenario is null
+                ? _speechOptions.VoiceName
+                : _voiceResolver.Resolve(meeting.Scenario, meeting.Scenario.Persona);
+            var playTask = PlayAsync(meeting.Id, meeting.AcsCallConnectionId, ai.Message, CancellationToken.None, voice);
             await db.SaveChangesAsync();
             await playTask;
         }
@@ -820,13 +839,15 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         Guid meetingId,
         string connectionId,
         string text,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? voiceName = null)
     {
         if (_client is null || string.IsNullOrWhiteSpace(text))
         {
             return;
         }
 
+        var effectiveVoice = voiceName ?? await ResolveMeetingVoiceAsync(meetingId, cancellationToken);
         MarkPlaying(meetingId, true);
         var media = _client.GetCallConnection(connectionId).GetCallMedia();
 
@@ -836,13 +857,13 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             {
                 var source = new TextSource(text)
                 {
-                    VoiceName = _speechOptions.VoiceName
+                    VoiceName = effectiveVoice
                 };
                 await media.PlayToAllAsync(source, cancellationToken);
                 return;
             }
 
-            var audio = await _speechService.TextToSpeechAsync(text, cancellationToken);
+            var audio = await _speechService.TextToSpeechAsync(text, cancellationToken, effectiveVoice);
             var id = _audioCache.Store(audio, "audio/mpeg");
             var fileUri = new Uri($"{TrimBase(_acs.CallbackBaseUrl)}/api/calls/audio/{id}");
             await media.PlayToAllAsync(new FileSource(fileUri), cancellationToken);
@@ -975,6 +996,8 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<WaiCoachDbContext>();
         var meeting = await db.MeetingSchedules
+            .Include(m => m.Scenario!)
+                .ThenInclude(s => s.Persona)
             .Include(m => m.PracticeSession)
                 .ThenInclude(s => s!.Messages)
             .SingleOrDefaultAsync(m => m.Id == meetingId, cancellationToken);
@@ -1001,14 +1024,18 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         using var graphScope = _scopeFactory.CreateScope();
         var graph = graphScope.ServiceProvider.GetRequiredService<IGraphCalendarService>();
         await graph.TryUnmuteCallAsync(callId, meetingId.ToString(), cancellationToken);
-        await PlayGraphPromptAsync(meetingId, callId, opening, cancellationToken);
+        var voice = meeting?.Scenario is null
+            ? _speechOptions.VoiceName
+            : _voiceResolver.Resolve(meeting.Scenario, meeting.Scenario.Persona);
+        await PlayGraphPromptAsync(meetingId, callId, opening, cancellationToken, voice);
     }
 
     private async Task PlayGraphPromptAsync(
         Guid meetingId,
         string callId,
         string text,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? voiceName = null)
     {
         var callbackBase = ResolveCallbackBaseUrl();
         if (string.IsNullOrWhiteSpace(callbackBase) || string.IsNullOrWhiteSpace(text))
@@ -1022,11 +1049,12 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             return;
         }
 
+        var effectiveVoice = voiceName ?? await ResolveMeetingVoiceAsync(meetingId, cancellationToken);
         try
         {
             MarkPlaying(meetingId, true);
             var ttsStarted = System.Diagnostics.Stopwatch.StartNew();
-            var audio = await _speechService.TextToSpeechWavAsync(text, cancellationToken);
+            var audio = await _speechService.TextToSpeechWavAsync(text, cancellationToken, effectiveVoice);
             var id = _audioCache.Store(audio, "audio/wav");
             var mediaUri = $"{TrimBase(callbackBase)}/api/calls/audio/{id}";
             _logger.LogInformation(
@@ -1297,7 +1325,8 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             var sessions = scope.ServiceProvider.GetRequiredService<IPracticeSessionService>();
 
             var meeting = await db.MeetingSchedules
-                .Include(m => m.Scenario)
+                .Include(m => m.Scenario!)
+                    .ThenInclude(s => s.Persona)
                 .Include(m => m.PracticeSession)
                     .ThenInclude(s => s!.Messages)
                 .SingleOrDefaultAsync(m => m.Id == meetingId, cancellationToken);
@@ -1320,7 +1349,10 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
                 meetingId,
                 llmStarted.ElapsedMilliseconds,
                 ai.Message.Length);
-            var playTask = PlayGraphPromptAsync(meeting.Id, callId, ai.Message, cancellationToken);
+            var voice = meeting.Scenario is null
+                ? _speechOptions.VoiceName
+                : _voiceResolver.Resolve(meeting.Scenario, meeting.Scenario.Persona);
+            var playTask = PlayGraphPromptAsync(meeting.Id, callId, ai.Message, cancellationToken, voice);
             await db.SaveChangesAsync(cancellationToken);
             await playTask;
         }
@@ -1597,6 +1629,21 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
 
     private static string? FirstEmail(params string?[] values)
         => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim();
+
+    private async Task<string> ResolveMeetingVoiceAsync(Guid meetingId, CancellationToken cancellationToken)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<WaiCoachDbContext>();
+        var meeting = await db.MeetingSchedules
+            .AsNoTracking()
+            .Include(m => m.Scenario!)
+                .ThenInclude(s => s.Persona)
+            .FirstOrDefaultAsync(m => m.Id == meetingId, cancellationToken);
+
+        return meeting?.Scenario is { } scenario
+            ? _voiceResolver.Resolve(scenario, scenario.Persona)
+            : _speechOptions.VoiceName;
+    }
 
     private static string TrimBase(string url) => url.TrimEnd('/');
 

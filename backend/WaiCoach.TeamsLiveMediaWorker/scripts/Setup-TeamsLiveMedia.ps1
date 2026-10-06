@@ -18,7 +18,7 @@ param(
     [string]$GraphClientId = "08962a2a-8b01-494a-81c8-8e570173cf97",
     [int]$MediaTcpPort = 8445,
     [int]$UdpMin = 8446,
-    [int]$UdpMax = 9445
+    [int]$UdpMax = 8455
 )
 
 $ErrorActionPreference = "Stop"

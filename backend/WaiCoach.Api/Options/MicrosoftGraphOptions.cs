@@ -33,4 +33,25 @@ public class MicrosoftGraphOptions
 
     /// <summary>Silence that ends a turn once the learner has started talking.</summary>
     public int EndSilenceSeconds { get; set; } = 1;
+
+    /// <summary>Default length of scheduled Teams calendar meetings, in minutes.</summary>
+    public int DefaultMeetingDurationMinutes { get; set; } = 15;
+
+    /// <summary>Send post-meeting feedback summary email via Graph sendMail.</summary>
+    public bool SendFeedbackEmail { get; set; } = true;
+
+    /// <summary>Post a feedback link into the Teams meeting chat after the session ends.</summary>
+    public bool PostFeedbackToMeetingChat { get; set; } = true;
+
+    /// <summary>
+    /// Delegated refresh token for posting to meeting chat via Graph ChatMessage.Send.
+    /// Required because Microsoft does not allow app-only chat messages in live meeting chats.
+    /// </summary>
+    public string MeetingChatDelegatedRefreshToken { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Mailbox Graph sends feedback email from. Falls back to the meeting learner email when empty.
+    /// Requires Mail.Send application permission.
+    /// </summary>
+    public string FeedbackMailFromUserEmail { get; set; } = string.Empty;
 }

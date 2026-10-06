@@ -25,21 +25,36 @@ import {
 } from '@mui/material'
 import { getApiErrorMessage } from '../../api/client'
 import {
+  CUSTOMER_GENDERS,
+  CUSTOMER_VOICES,
+  defaultVoiceForGender,
+  voiceLabel,
+} from '../../constants/customerVoices'
+import {
   createAdminPersona,
   deleteAdminPersona,
   getAdminPersonas,
   getAdminRoles,
+  getAdminVoiceCatalog,
   updateAdminPersona,
 } from '../api/adminApi'
 import { AdminPageHeader, EmptyState, LoadingBlock } from '../components/AdminPrimitives'
 import { useToast } from '../components/ToastProvider'
-import type { PersonaMaster, RoleMaster, UpsertPersonaRequest } from '../types'
+import type {
+  CustomerGenderOption,
+  CustomerVoiceOption,
+  PersonaMaster,
+  RoleMaster,
+  UpsertPersonaRequest,
+} from '../types'
 
 const empty: UpsertPersonaRequest = {
   name: '',
   title: '',
   description: '',
   communicationStyle: '',
+  gender: 'Neutral',
+  voiceName: defaultVoiceForGender('Neutral'),
   roleId: null,
   isActive: true,
 }
@@ -57,6 +72,8 @@ export default function PersonasPage() {
   const [form, setForm] = useState<UpsertPersonaRequest>(empty)
   const [saving, setSaving] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<PersonaMaster | null>(null)
+  const [genders, setGenders] = useState<CustomerGenderOption[]>([...CUSTOMER_GENDERS])
+  const [voices, setVoices] = useState<CustomerVoiceOption[]>([...CUSTOMER_VOICES])
 
   useEffect(() => {
     void getAdminRoles({ activeOnly: true }).then(setRoles).catch(() => setRoles([]))
@@ -84,6 +101,15 @@ export default function PersonasPage() {
     void load()
   }, [load])
 
+  useEffect(() => {
+    void getAdminVoiceCatalog()
+      .then((catalog) => {
+        if (catalog.genders.length > 0) setGenders(catalog.genders)
+        if (catalog.voices.length > 0) setVoices(catalog.voices)
+      })
+      .catch(() => undefined)
+  }, [])
+
   function openCreate() {
     setEditingId(null)
     setForm(empty)
@@ -97,6 +123,8 @@ export default function PersonasPage() {
       title: row.title,
       description: row.description,
       communicationStyle: row.communicationStyle,
+      gender: row.gender || 'Neutral',
+      voiceName: row.voiceName || defaultVoiceForGender(row.gender || 'Neutral'),
       roleId: row.roleId,
       isActive: row.isActive,
     })
@@ -195,6 +223,8 @@ export default function PersonasPage() {
                   <TableCell>Title</TableCell>
                   <TableCell>Role</TableCell>
                   <TableCell>Style</TableCell>
+                  <TableCell>Gender</TableCell>
+                  <TableCell>Voice</TableCell>
                   <TableCell>Status</TableCell>
                   <TableCell>Actions</TableCell>
                 </TableRow>
@@ -206,6 +236,8 @@ export default function PersonasPage() {
                     <TableCell>{row.title}</TableCell>
                     <TableCell>{row.roleName || '—'}</TableCell>
                     <TableCell sx={{ maxWidth: 180 }}>{row.communicationStyle || '—'}</TableCell>
+                    <TableCell>{row.gender || 'Neutral'}</TableCell>
+                    <TableCell sx={{ maxWidth: 160 }}>{voiceLabel(row.voiceName)}</TableCell>
                     <TableCell>
                       <Chip
                         size="small"
@@ -261,6 +293,45 @@ export default function PersonasPage() {
               value={form.communicationStyle}
               onChange={(e) => setForm((f) => ({ ...f, communicationStyle: e.target.value }))}
             />
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+              <FormControl fullWidth required>
+                <InputLabel id="persona-gender">Customer gender</InputLabel>
+                <Select
+                  labelId="persona-gender"
+                  label="Customer gender"
+                  value={form.gender || 'Neutral'}
+                  onChange={(e) => {
+                    const gender = String(e.target.value)
+                    setForm((f) => ({
+                      ...f,
+                      gender,
+                      voiceName: defaultVoiceForGender(gender),
+                    }))
+                  }}
+                >
+                  {genders.map((g) => (
+                    <MenuItem key={g.code} value={g.code}>
+                      {g.label}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              <FormControl fullWidth required>
+                <InputLabel id="persona-voice">Azure voice</InputLabel>
+                <Select
+                  labelId="persona-voice"
+                  label="Azure voice"
+                  value={form.voiceName || defaultVoiceForGender(form.gender || 'Neutral')}
+                  onChange={(e) => setForm((f) => ({ ...f, voiceName: String(e.target.value) }))}
+                >
+                  {voices.map((v) => (
+                    <MenuItem key={v.voiceName} value={v.voiceName}>
+                      {v.label}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </Stack>
             <FormControl fullWidth>
               <InputLabel id="persona-role">Role</InputLabel>
               <Select

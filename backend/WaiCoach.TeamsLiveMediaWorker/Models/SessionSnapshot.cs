@@ -4,7 +4,15 @@ public sealed class SessionSnapshot
 {
     public Guid Id { get; set; }
     public string Status { get; set; } = string.Empty;
+    public SessionScenarioSnapshot? Scenario { get; set; }
     public List<SessionMessageSnapshot> Messages { get; set; } = [];
+}
+
+public sealed class SessionScenarioSnapshot
+{
+    public string? PersonaGender { get; set; }
+    public string? VoiceName { get; set; }
+    public string? CustomerVoiceName { get; set; }
 }
 
 public sealed class SessionMessageSnapshot

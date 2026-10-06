@@ -7,6 +7,9 @@ export interface Scenario {
   personaName: string
   personaRole: string
   personaDescription: string
+  personaGender?: string
+  voiceName?: string | null
+  customerVoiceName?: string
   goldenRules: string[]
 }
 

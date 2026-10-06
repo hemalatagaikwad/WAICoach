@@ -238,6 +238,62 @@ public class GraphCalendarService : IGraphCalendarService
         return null;
     }
 
+    private string? _meetingChatAccessToken;
+    private DateTime _meetingChatTokenExpiresAt = DateTime.MinValue;
+
+    private async Task<string?> GetMeetingChatAccessTokenAsync(CancellationToken cancellationToken)
+    {
+        var refreshToken = _options.MeetingChatDelegatedRefreshToken?.Trim();
+        if (string.IsNullOrEmpty(refreshToken))
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrEmpty(_meetingChatAccessToken)
+            && DateTime.UtcNow < _meetingChatTokenExpiresAt.AddMinutes(-1))
+        {
+            return _meetingChatAccessToken;
+        }
+
+        try
+        {
+            // Device-code sign-in creates a public-client refresh token; do not send client_secret.
+            var request = new HttpRequestMessage(HttpMethod.Post,
+                $"https://login.microsoftonline.com/{_options.TenantId}/oauth2/v2.0/token")
+            {
+                Content = new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    { "client_id", _options.ClientId },
+                    { "grant_type", "refresh_token" },
+                    { "refresh_token", refreshToken },
+                    { "scope", "https://graph.microsoft.com/ChatMessage.Send offline_access" }
+                })
+            };
+
+            var response = await _httpClient.SendAsync(request, cancellationToken);
+            var content = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogError(
+                    "Failed to refresh delegated meeting chat token. Status: {StatusCode}, Body: {Body}",
+                    response.StatusCode,
+                    content);
+                return null;
+            }
+
+            using var tokenData = JsonDocument.Parse(content);
+            _meetingChatAccessToken = tokenData.RootElement.GetProperty("access_token").GetString();
+            var expiresIn = tokenData.RootElement.GetProperty("expires_in").GetInt32();
+            _meetingChatTokenExpiresAt = DateTime.UtcNow.AddSeconds(expiresIn);
+            return _meetingChatAccessToken;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to acquire delegated meeting chat token.");
+            return null;
+        }
+    }
+
     private async Task<string?> GetAccessTokenAsync(CancellationToken cancellationToken)
     {
         if (!string.IsNullOrEmpty(_accessToken) && DateTime.UtcNow < _tokenExpiresAt.AddMinutes(-1))
@@ -283,13 +339,14 @@ public class GraphCalendarService : IGraphCalendarService
         }
     }
 
-    private static object BuildCalendarEvent(
+    private object BuildCalendarEvent(
         string title,
         string description,
         DateTime scheduledAt,
         string? attendeeEmail,
         string? appJoinUrl)
     {
+        var durationMinutes = Math.Clamp(_options.DefaultMeetingDurationMinutes, 1, 480);
         var attendees = new List<object>();
         if (!string.IsNullOrEmpty(attendeeEmail))
         {
@@ -335,7 +392,7 @@ public class GraphCalendarService : IGraphCalendarService
             },
             end = new
             {
-                dateTime = scheduledAt.AddHours(1).ToString("o"),
+                dateTime = scheduledAt.AddMinutes(durationMinutes).ToString("o"),
                 timeZone = "UTC"
             },
             attendees,
@@ -662,6 +719,281 @@ public class GraphCalendarService : IGraphCalendarService
         }
 
         return await response.Content.ReadAsByteArrayAsync(cancellationToken);
+    }
+
+    public async Task SendFeedbackEmailAsync(
+        string fromUserEmail,
+        IEnumerable<string> recipientEmails,
+        string subject,
+        string htmlBody,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_options.Enabled)
+        {
+            throw new InvalidOperationException("Microsoft Graph integration is not enabled.");
+        }
+
+        var recipients = recipientEmails
+            .Where(e => !string.IsNullOrWhiteSpace(e))
+            .Select(e => e.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (recipients.Count == 0)
+        {
+            throw new InvalidOperationException("At least one recipient email is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(fromUserEmail))
+        {
+            throw new InvalidOperationException("FeedbackMailFromUserEmail or organizer email is required.");
+        }
+
+        var token = await RequireTokenAsync(cancellationToken);
+        var payload = new Dictionary<string, object?>
+        {
+            ["message"] = new Dictionary<string, object?>
+            {
+                ["subject"] = subject,
+                ["body"] = new Dictionary<string, object?>
+                {
+                    ["contentType"] = "HTML",
+                    ["content"] = htmlBody
+                },
+                ["toRecipients"] = recipients.Select(email => new Dictionary<string, object?>
+                {
+                    ["emailAddress"] = new Dictionary<string, object?>
+                    {
+                        ["address"] = email
+                    }
+                }).ToList()
+            },
+            ["saveToSentItems"] = true
+        };
+
+        try
+        {
+            await SendGraphAsync(
+                token,
+                HttpMethod.Post,
+                $"https://graph.microsoft.com/v1.0/users/{Uri.EscapeDataString(fromUserEmail.Trim())}/sendMail",
+                payload,
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(
+                ex,
+                "Graph sendMail failed from {FromEmail} to [{Recipients}]. " +
+                "Confirm Mail.Send application permission is granted with admin consent.",
+                fromUserEmail,
+                string.Join(", ", recipients));
+            throw;
+        }
+    }
+
+    public async Task<GraphMeetingChatPostResult> TryPostMeetingChatMessagesAsync(
+        string organizerUserEmail,
+        string? onlineMeetingId,
+        string? joinUrl,
+        IReadOnlyList<string> htmlMessages,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_options.Enabled || string.IsNullOrWhiteSpace(organizerUserEmail))
+        {
+            return new GraphMeetingChatPostResult(false, "Microsoft Graph is disabled or organizer email is missing.");
+        }
+
+        if (htmlMessages.Count == 0)
+        {
+            return new GraphMeetingChatPostResult(false, "No meeting chat messages were provided.");
+        }
+
+        TeamsMeetingJoinInfo info;
+        try
+        {
+            info = await GetOnlineMeetingJoinInfoAsync(
+                organizerUserEmail,
+                onlineMeetingId,
+                joinUrl,
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Could not resolve Teams meeting for feedback chat (onlineMeetingId={HasMeetingId}, joinUrl present={HasJoinUrl}).",
+                !string.IsNullOrWhiteSpace(onlineMeetingId),
+                !string.IsNullOrWhiteSpace(joinUrl));
+            return new GraphMeetingChatPostResult(false, ex.Message);
+        }
+
+        if (string.IsNullOrWhiteSpace(info.ThreadId))
+        {
+            return new GraphMeetingChatPostResult(false, "Could not resolve the Teams meeting chat thread id.");
+        }
+
+        var token = await GetMeetingChatAccessTokenAsync(cancellationToken);
+        if (string.IsNullOrEmpty(token))
+        {
+            return new GraphMeetingChatPostResult(
+                false,
+                "Meeting chat requires MicrosoftGraph:MeetingChatDelegatedRefreshToken. " +
+                "Grant delegated ChatMessage.Send to the app, sign in once, and paste the refresh token in appsettings. " +
+                "App-only Graph tokens cannot post to live meeting chats.");
+        }
+
+        var chatId = Uri.EscapeDataString(info.ThreadId);
+        var posted = 0;
+        foreach (var messageHtml in htmlMessages)
+        {
+            if (string.IsNullOrWhiteSpace(messageHtml))
+            {
+                continue;
+            }
+
+            try
+            {
+                await SendGraphAsync(
+                    token,
+                    HttpMethod.Post,
+                    $"https://graph.microsoft.com/v1.0/chats/{chatId}/messages",
+                    new Dictionary<string, object?>
+                    {
+                        ["body"] = new Dictionary<string, object?>
+                        {
+                            ["contentType"] = "html",
+                            ["content"] = messageHtml
+                        }
+                    },
+                    cancellationToken);
+                posted++;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Graph could not post meeting chat message {Index}/{Total} to thread {ThreadId}.",
+                    posted + 1,
+                    htmlMessages.Count,
+                    info.ThreadId);
+                return new GraphMeetingChatPostResult(false, ex.Message, posted);
+            }
+        }
+
+        return new GraphMeetingChatPostResult(true, null, posted);
+    }
+
+    public async Task<bool> TryInstallBotInMeetingChatAsync(
+        string teamsAppId,
+        string threadId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_options.Enabled || string.IsNullOrWhiteSpace(teamsAppId) || string.IsNullOrWhiteSpace(threadId))
+        {
+            return false;
+        }
+
+        var token = await GetAccessTokenAsync(cancellationToken);
+        if (string.IsNullOrEmpty(token))
+        {
+            return false;
+        }
+
+        var chatId = Uri.EscapeDataString(threadId);
+        if (await IsBotInstalledInMeetingChatAsync(token, chatId, teamsAppId, cancellationToken))
+        {
+            _logger.LogInformation(
+                "WAI Coach Teams app is already installed in meeting chat {ThreadId}.",
+                threadId);
+            return true;
+        }
+
+        try
+        {
+            await SendGraphAsync(
+                token,
+                HttpMethod.Post,
+                $"https://graph.microsoft.com/v1.0/chats/{chatId}/installedApps",
+                new Dictionary<string, object?>
+                {
+                    ["teamsApp@odata.bind"] = $"https://graph.microsoft.com/v1.0/appCatalogs/teamsApps/{teamsAppId}",
+                    ["consentedPermissionSet"] = new Dictionary<string, object?>
+                    {
+                        ["resourceSpecificPermissions"] = new object[]
+                        {
+                            new Dictionary<string, object?>
+                            {
+                                ["permissionValue"] = "OnlineMeetingNotification.Send.Chat",
+                                ["permissionType"] = "Application"
+                            }
+                        }
+                    }
+                },
+                cancellationToken);
+
+            _logger.LogInformation(
+                "Installed WAI Coach Teams app in meeting chat {ThreadId} with OnlineMeetingNotification.Send.Chat consent.",
+                threadId);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Could not install WAI Coach Teams app in meeting chat {ThreadId}. The bot may already be present or TeamsAppInstallation.ReadWriteForChat.All may be missing.",
+                threadId);
+            return false;
+        }
+    }
+
+    private async Task<bool> IsBotInstalledInMeetingChatAsync(
+        string token,
+        string encodedChatId,
+        string teamsAppId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var request = new HttpRequestMessage(
+                HttpMethod.Get,
+                $"https://graph.microsoft.com/v1.0/chats/{encodedChatId}/installedApps?$expand=teamsApp");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            var response = await _httpClient.SendAsync(request, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                return false;
+            }
+
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            using var doc = System.Text.Json.JsonDocument.Parse(body);
+            if (!doc.RootElement.TryGetProperty("value", out var value))
+            {
+                return false;
+            }
+
+            foreach (var item in value.EnumerateArray())
+            {
+                if (!item.TryGetProperty("teamsApp", out var teamsApp))
+                {
+                    continue;
+                }
+
+                var externalId = GetString(teamsApp, "externalId");
+                var id = GetString(teamsApp, "id");
+                if (string.Equals(externalId, teamsAppId, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(id, teamsAppId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not list installed apps for meeting chat.");
+        }
+
+        return false;
     }
 
     public async Task HangUpCallAsync(string callId, CancellationToken cancellationToken = default)

@@ -127,6 +127,10 @@ export default function VoicePracticePage() {
     }
   }
 
+  function resolveCustomerVoice(): string | undefined {
+    return session?.scenario?.customerVoiceName || session?.scenario?.voiceName || undefined
+  }
+
   async function handleStopSpeaking() {
     if (!sessionId) return
 
@@ -168,7 +172,7 @@ export default function VoicePracticePage() {
 
     try {
       setVoiceState('PLAYING')
-      const tts = await textToSpeech(aiText)
+      const tts = await textToSpeech(aiText, resolveCustomerVoice())
       await playAudio(tts.audioBase64, tts.contentType)
       setVoiceState('IDLE')
     } catch (err) {
@@ -191,7 +195,7 @@ export default function VoicePracticePage() {
     try {
       const conversation = await sendMessage(sessionId, text)
       setMessages((prev) => [...prev, conversation.userMessage, conversation.aiMessage])
-      const tts = await textToSpeech(conversation.aiMessage.message)
+      const tts = await textToSpeech(conversation.aiMessage.message, resolveCustomerVoice())
       setVoiceState('PLAYING')
       await playAudio(tts.audioBase64, tts.contentType)
       setVoiceState('IDLE')
@@ -209,7 +213,7 @@ export default function VoicePracticePage() {
     setError(null)
     try {
       setVoiceState('PLAYING')
-      const tts = await textToSpeech(lastAi.message)
+      const tts = await textToSpeech(lastAi.message, resolveCustomerVoice())
       await playAudio(tts.audioBase64, tts.contentType)
       setNeedsManualPlay(false)
       setVoiceState('IDLE')

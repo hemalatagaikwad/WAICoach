@@ -75,6 +75,8 @@ export interface AdminScenario {
   durationMinutes: number | null
   status: string
   communicationStyle: string
+  personaGender: string
+  voiceName?: string | null
   personaId?: string | null
   rubricId?: string | null
 }
@@ -92,6 +94,8 @@ export interface UpsertScenarioRequest {
   durationMinutes?: number | null
   status?: string
   communicationStyle?: string
+  personaGender?: string
+  voiceName?: string | null
   personaId?: string | null
   rubricId?: string | null
 }
@@ -116,12 +120,31 @@ export interface UpsertRoleRequest {
   isActive?: boolean
 }
 
+export interface CustomerGenderOption {
+  code: string
+  label: string
+  defaultVoiceName: string
+}
+
+export interface CustomerVoiceOption {
+  voiceName: string
+  label: string
+  gender: string
+}
+
+export interface CustomerVoiceCatalog {
+  genders: CustomerGenderOption[]
+  voices: CustomerVoiceOption[]
+}
+
 export interface PersonaMaster {
   id: string
   name: string
   title: string
   description: string
   communicationStyle: string
+  gender: string
+  voiceName?: string | null
   roleId: string | null
   roleName?: string | null
   isActive: boolean
@@ -132,6 +155,8 @@ export interface UpsertPersonaRequest {
   title: string
   description: string
   communicationStyle?: string
+  gender?: string
+  voiceName?: string | null
   roleId?: string | null
   isActive?: boolean
 }
