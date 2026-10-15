@@ -22,6 +22,7 @@ import {
   teamsBotJoinChatUrl,
   joinLiveStatusMessage,
   isInMeetingCoachJoin,
+  isLiveWorkerJoin,
   openTeamsMeetingWindow,
   textPracticePath,
   voicePracticePath,
@@ -291,7 +292,9 @@ export default function JoinMeetingPage() {
             onClick={() => void startTwoWayCall()}
           />
           {callHint ? <Alert severity="info">{callHint}</Alert> : null}
-          <LiveVideoStatusBanner meetingId={liveVideoMeetingId} />
+          <LiveVideoStatusBanner
+            meetingId={liveVideoMeetingId ?? (meeting && meeting.status !== 'Completed' && isLiveWorkerJoin(meeting) ? meeting.id : null)}
+          />
           {(liveWaiting || isInMeetingCoachJoin(meeting)) && (
             <Paper sx={{ p: 2 }}>
               <Stack spacing={1.5} alignItems="flex-start">

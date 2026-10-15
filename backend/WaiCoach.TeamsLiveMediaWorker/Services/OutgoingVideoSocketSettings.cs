@@ -33,4 +33,17 @@ internal static class OutgoingVideoSocketSettings
         MaxConcurrentSendStreams = 1,
         SupportedSendVideoFormats = RequiredSendFormats.ToList()
     };
+
+    /// <summary>
+    /// One socket that sends the coach portrait and receives the learner camera.
+    /// Two sockets (Recvonly + Sendonly) are treated as multiview and break Join live.
+    /// </summary>
+    public static VideoSocketSettings CreateH264SendReceive() => new()
+    {
+        StreamDirections = StreamDirection.Sendrecv,
+        MediaType = MediaType.Video,
+        ReceiveColorFormat = VideoColorFormat.NV12,
+        MaxConcurrentSendStreams = 1,
+        SupportedSendVideoFormats = RequiredSendFormats.ToList()
+    };
 }

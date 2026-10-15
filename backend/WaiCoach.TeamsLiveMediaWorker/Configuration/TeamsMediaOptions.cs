@@ -32,6 +32,12 @@ public class TeamsMediaOptions
     /// </summary>
     public bool EnableLiveTeamsMedia { get; set; }
 
+    /// <summary>
+    /// When true, Join live adds one Sendrecv video socket: the coach portrait is sent to Teams
+    /// and the learner camera status is read. Set false to join with audio only.
+    /// </summary>
+    public bool EnableCoachVideo { get; set; } = true;
+
     public string NotificationUrl { get; set; } = string.Empty;
 
     public string CertificateThumbprint { get; set; } = string.Empty;

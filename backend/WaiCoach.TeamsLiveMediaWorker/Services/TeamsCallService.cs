@@ -301,6 +301,11 @@ public sealed class TeamsCallService
                 receiveSocket = sockets[0];
                 sendSocket = sockets[1];
             }
+            else if (receiveVideo && sendVideo)
+            {
+                receiveSocket = sockets.ElementAtOrDefault(0) ?? local.VideoSocket;
+                sendSocket = receiveSocket;
+            }
             else if (receiveVideo)
             {
                 receiveSocket = sockets.ElementAtOrDefault(0) ?? local.VideoSocket;
@@ -829,11 +834,21 @@ public sealed class TeamsCallService
             ReceiveUnmixedMeetingAudio = false
         };
 
+        if (_media.EnableCoachVideo)
+        {
+            receiveVideo = true;
+            sendVideo = true;
+            _logger.LogInformation(
+                "Creating media session with PCM 16 kHz audio and one Sendrecv video socket (coach portrait + learner camera).");
+            return _client!.CreateMediaSession(
+                audio,
+                new[] { OutgoingVideoSocketSettings.CreateH264SendReceive() });
+        }
+
         // Two sockets (Recvonly + Sendonly) are treated as multiview; the media stack then
         // requires every socket to have a receive direction and Join live fails with
-        // "Multiview video sockets should have a receive direction". Voice coaching only
-        // needs PCM audio, so join audio-only.
-        _logger.LogInformation("Creating audio-only media session (PCM 16 kHz Sendrecv) so Join live can attach meeting audio.");
+        // "Multiview video sockets should have a receive direction".
+        _logger.LogInformation("Creating audio-only media session (PCM 16 kHz Sendrecv). TeamsMedia:EnableCoachVideo is false.");
         return _client!.CreateMediaSession(audio, Array.Empty<VideoSocketSettings>());
     }
 

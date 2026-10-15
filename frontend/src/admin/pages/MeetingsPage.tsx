@@ -24,7 +24,7 @@ import {
 } from '@mui/material'
 import { useNavigate } from 'react-router-dom'
 import { getApiErrorMessage } from '../../api/client'
-import { copyText, joinLiveStatusMessage, meetingCanViewFeedback, openTeamsMeetingWindow, resolveMeetingJoinUrl } from '../../utils/appRoutes'
+import { copyText, isLiveWorkerJoin, joinLiveStatusMessage, meetingCanViewFeedback, openTeamsMeetingWindow, resolveMeetingJoinUrl } from '../../utils/appRoutes'
 import { LiveVideoStatusBanner } from '../../components/LiveVideoStatusBanner'
 import {
   createMeetingSchedule,
@@ -215,7 +215,9 @@ export default function MeetingsPage() {
         </Alert>
       ) : null}
 
-      <LiveVideoStatusBanner meetingId={liveVideoMeetingId} />
+      <LiveVideoStatusBanner
+        meetingId={liveVideoMeetingId ?? items.find((m) => m.status !== 'Completed' && isLiveWorkerJoin(m))?.id ?? null}
+      />
 
       <Paper elevation={0} sx={{ p: 2, border: '1px solid', borderColor: 'divider' }}>
         {loading ? (

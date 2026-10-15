@@ -18,7 +18,7 @@ import { Link as RouterLink, useNavigate } from 'react-router-dom'
 import { getApiErrorMessage } from '../api/client'
 import { completeMeeting, getMyMeetings, joinMeetingLive } from '../api/waiCoachApi'
 import { LiveVideoStatusBanner } from '../components/LiveVideoStatusBanner'
-import { isInMeetingCoachJoin, joinLiveStatusMessage, meetingCanViewFeedback, meetingJoinPath, openTeamsMeetingWindow, resolveMeetingJoinUrl } from '../utils/appRoutes'
+import { isInMeetingCoachJoin, isLiveWorkerJoin, joinLiveStatusMessage, meetingCanViewFeedback, meetingJoinPath, openTeamsMeetingWindow, resolveMeetingJoinUrl } from '../utils/appRoutes'
 import type { MeetingSchedule } from '../types'
 
 export default function LearnerMeetingsPage() {
@@ -128,7 +128,9 @@ export default function LearnerMeetingsPage() {
 
       {error ? <Alert severity="error">{error}</Alert> : null}
       {hint ? <Alert severity="info">{hint}</Alert> : null}
-      <LiveVideoStatusBanner meetingId={liveVideoMeetingId} />
+      <LiveVideoStatusBanner
+        meetingId={liveVideoMeetingId ?? items.find((m) => m.status !== 'Completed' && isLiveWorkerJoin(m))?.id ?? null}
+      />
 
       <Paper elevation={0} sx={{ p: 2, border: '1px solid', borderColor: 'divider' }}>
         {loading ? (
