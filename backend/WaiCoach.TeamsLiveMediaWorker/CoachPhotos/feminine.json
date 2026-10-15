@@ -1,0 +1,4 @@
+{
+  "crop": { "x": 318, "y": 72, "width": 330, "height": 412 },
+  "mouth": { "x": 482, "y": 283.5, "width": 58, "jawDepth": 46, "upperDepth": 14, "maxOpen": 11 }
+}

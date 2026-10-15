@@ -17,6 +17,7 @@ public sealed class OutgoingVideoController
     private readonly CoachPortraitPattern _portrait = new();
     private readonly ILogger _logger;
     private Func<bool>? _isSpeaking;
+    private Func<double>? _mouthLevel;
     private int _forceKeyFrame = 1;
     private int _sent;
     private int _skippedInactive;
@@ -31,6 +32,9 @@ public sealed class OutgoingVideoController
     public string PortraitStyle => _portrait.Style;
 
     public void SetSpeakingSource(Func<bool>? isSpeaking) => _isSpeaking = isSpeaking;
+
+    /// <summary>RMS (0..1) of the audio currently sent to Teams; takes precedence over the speaking flag.</summary>
+    public void SetMouthLevelSource(Func<double>? mouthLevel) => _mouthLevel = mouthLevel;
 
     public void SetPortraitStyle(string? personaGender) => _portrait.SetStyle(personaGender);
 
@@ -52,7 +56,9 @@ public sealed class OutgoingVideoController
     {
         try
         {
-            var nv12 = _portrait.NextNv12(_isSpeaking?.Invoke() == true);
+            var nv12 = _mouthLevel is { } level
+                ? _portrait.NextNv12FromLevel(level())
+                : _portrait.NextNv12(_isSpeaking?.Invoke() == true);
             var forceKey = Interlocked.Exchange(ref _forceKeyFrame, 0) == 1
                 || _portrait.FrameIndex % OutgoingVideoSocketSettings.GopFrames == 1;
             return _encoder.EncodeNv12(nv12, forceKey);
@@ -100,13 +106,15 @@ public sealed class OutgoingVideoController
             if (total == 1 || total % 90 == 0)
             {
                 _logger.LogInformation(
-                    "Outgoing coach portrait sent. count={Count} keyframe={Keyframe} bytes={Bytes} width={Width} height={Height} style={Style}",
+                    "Outgoing coach portrait sent. count={Count} keyframe={Keyframe} bytes={Bytes} width={Width} height={Height} style={Style} photo={Photo} mouth={Mouth:0.00}",
                     total,
                     frame.IsKeyFrame,
                     frame.AnnexB.Length,
                     frame.Width,
                     frame.Height,
-                    _portrait.Style);
+                    _portrait.Style,
+                    _portrait.PhotoPath is { } path ? Path.GetFileName(path) : "drawn",
+                    _portrait.MouthOpenness);
             }
         }
 

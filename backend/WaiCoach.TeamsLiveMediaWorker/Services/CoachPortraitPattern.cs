@@ -1,44 +1,101 @@
 namespace WaiCoach.TeamsLiveMediaWorker.Services;
 
 /// <summary>
-/// 640x360 NV12 portrait drawn in-process. No image service and no extra charge.
-/// The lips stay closed until the coach is speaking, then they open and close.
+/// 640x360 NV12 coach portrait. Uses CoachPhotos/{style}.jpg when present, otherwise a face drawn in-process.
+/// The lips stay closed until the coach is speaking, then they open with the loudness of the sent audio.
 /// </summary>
 public sealed class CoachPortraitPattern
 {
     public const int Width = OutgoingVideoSocketSettings.Width;
     public const int Height = OutgoingVideoSocketSettings.Height;
 
+    private const double SilenceRms = 0.012;
+    private const double FullOpenRms = 0.11;
+
+    private readonly string? _photoDirectory;
+    private readonly bool _usePhotos;
     private int _frameIndex;
+    private double _openness;
     private PortraitPalette _palette = PortraitPalette.ForGender(null);
+    private CoachPhotoPortrait? _photo;
+
+    public CoachPortraitPattern(string? photoDirectory = null, bool usePhotos = true)
+    {
+        _photoDirectory = photoDirectory;
+        _usePhotos = usePhotos;
+        _photo = LoadPhoto(_palette.Name);
+    }
 
     public int FrameIndex => _frameIndex;
 
     public string Style => _palette.Name;
 
-    public void SetStyle(string? personaGender) => _palette = PortraitPalette.ForGender(personaGender);
+    public string? PhotoPath => _photo?.SourcePath;
 
-    public static string StyleName(string? personaGender)
+    public void SetStyle(string? personaGender)
     {
-        var pattern = new CoachPortraitPattern();
-        pattern.SetStyle(personaGender);
-        return pattern.Style;
+        _palette = PortraitPalette.ForGender(personaGender);
+        _photo = LoadPhoto(_palette.Name);
     }
 
+    private CoachPhotoPortrait? LoadPhoto(string style)
+    {
+        if (!_usePhotos || !OperatingSystem.IsWindows())
+        {
+            return null;
+        }
+
+        try
+        {
+            return CoachPhotoPortrait.ForStyle(style, _photoDirectory);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    public static string StyleName(string? personaGender)
+        => PortraitPalette.ForGender(personaGender).Name;
+
+    public double MouthOpenness => _openness;
+
     public byte[] NextNv12(bool speaking)
+        => NextFrame(speaking && (_frameIndex / 4) % 2 == 0 ? 1 : 0);
+
+    /// <param name="rms">RMS (0..1) of the audio being sent right now.</param>
+    public byte[] NextNv12FromLevel(double rms)
+    {
+        var target = Math.Clamp((rms - SilenceRms) / (FullOpenRms - SilenceRms), 0, 1);
+        _openness += (target - _openness) * (target > _openness ? 0.75 : 0.5);
+        if (_openness < 0.02)
+        {
+            _openness = 0;
+        }
+
+        return NextFrame(_openness);
+    }
+
+    private byte[] NextFrame(double openness)
     {
         var frame = new byte[Width * Height * 3 / 2];
-        var talking = speaking && (_frameIndex / 4) % 2 == 0;
-        var blink = _frameIndex % 110 < 4;
-        Render(frame, _palette, talking, blink);
+        if (_photo is { } photo && OperatingSystem.IsWindows())
+        {
+            photo.Render(frame, openness);
+        }
+        else
+        {
+            Render(frame, _palette, openness, blink: _frameIndex % 110 < 4);
+        }
+
         _frameIndex++;
         return frame;
     }
 
     public static void Render(Span<byte> destination, string? personaGender, bool mouthOpen, bool blink)
-        => Render(destination, PortraitPalette.ForGender(personaGender), mouthOpen, blink);
+        => Render(destination, PortraitPalette.ForGender(personaGender), mouthOpen ? 1 : 0, blink);
 
-    private static void Render(Span<byte> destination, PortraitPalette palette, bool mouthOpen, bool blink)
+    private static void Render(Span<byte> destination, PortraitPalette palette, double mouthOpen, bool blink)
     {
         var ySize = Width * Height;
         if (destination.Length < ySize * 3 / 2)
@@ -88,10 +145,10 @@ public sealed class CoachPortraitPattern
             FillEllipse(yPlane, uvPlane, 390, 206, 16, 8, palette.BlushColor);
         }
 
-        if (mouthOpen)
+        if (mouthOpen >= 0.08)
         {
-            FillEllipse(yPlane, uvPlane, 320, 236, 28, 18, palette.Lip);
-            FillEllipse(yPlane, uvPlane, 320, 238, 16, 10, palette.Mouth);
+            FillEllipse(yPlane, uvPlane, 320, 236, 26 + (int)(2 * mouthOpen), 8 + (int)Math.Round(10 * mouthOpen), palette.Lip);
+            FillEllipse(yPlane, uvPlane, 320, 238, 14 + (int)(2 * mouthOpen), 2 + (int)Math.Round(8 * mouthOpen), palette.Mouth);
         }
         else
         {

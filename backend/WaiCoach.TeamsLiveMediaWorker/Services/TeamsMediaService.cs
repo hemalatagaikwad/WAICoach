@@ -18,7 +18,10 @@ public sealed class TeamsMediaService : ITeamsAudioTransport
     private CancellationTokenSource? _videoPumpCts;
     private Task? _videoPump;
     private Action<byte[]>? _incomingPcm;
+    private const int OutgoingLevelHoldMs = 120;
     private int _isPlaying;
+    private int _outgoingLevelPermille;
+    private long _lastOutgoingLevelTick;
     private int _receivedFrames;
     private int _videoReceiveActive;
     private int _learnerCameraOn;
@@ -55,6 +58,43 @@ public sealed class TeamsMediaService : ITeamsAudioTransport
     public string CoachPortraitStyle => _outgoingVideo?.Controller.PortraitStyle ?? _portraitStyle;
 
     public bool CoachSpeaking => IsPlaying;
+
+    /// <summary>
+    /// RMS (0..1) of the PCM frame most recently sent to Teams; 0 once nothing was sent for a few frames.
+    /// </summary>
+    public double CoachMouthLevel
+    {
+        get
+        {
+            var age = Environment.TickCount64 - Volatile.Read(ref _lastOutgoingLevelTick);
+            return age > OutgoingLevelHoldMs ? 0 : Volatile.Read(ref _outgoingLevelPermille) / 1000.0;
+        }
+    }
+
+    internal static double PcmRms(ReadOnlySpan<byte> pcm16)
+    {
+        var samples = pcm16.Length / 2;
+        if (samples == 0)
+        {
+            return 0;
+        }
+
+        double sum = 0;
+        for (var i = 0; i < samples; i++)
+        {
+            var s = (short)(pcm16[i * 2] | (pcm16[i * 2 + 1] << 8)) / 32768.0;
+            sum += s * s;
+        }
+
+        return Math.Sqrt(sum / samples);
+    }
+
+    private void NoteOutgoingLevel(byte[] pcmFrame)
+    {
+        var permille = (int)Math.Round(Math.Min(1, PcmRms(pcmFrame)) * 1000);
+        Volatile.Write(ref _outgoingLevelPermille, permille);
+        Volatile.Write(ref _lastOutgoingLevelTick, Environment.TickCount64);
+    }
 
     public IncomingVideoPipeline? VideoPipeline => _videoPipeline;
 
@@ -164,6 +204,7 @@ public sealed class TeamsMediaService : ITeamsAudioTransport
         {
             using var buffer = new PcmAudioSendBuffer(pcmFrame, timestamp);
             socket.Send(buffer);
+            NoteOutgoingLevel(pcmFrame);
             return true;
         }
         catch (Exception ex)
@@ -403,7 +444,7 @@ public sealed class TeamsMediaService : ITeamsAudioTransport
                 return;
             }
 
-            _outgoingVideo = new OutgoingVideoSession(encoder, _logger, isSpeaking: () => IsPlaying);
+            _outgoingVideo = new OutgoingVideoSession(encoder, _logger, isSpeaking: () => IsPlaying, mouthLevel: () => CoachMouthLevel);
             _outgoingVideo.Controller.SetPortraitStyle(_portraitStyle);
             _outgoingVideo.Attach(sendVideoSocket);
             _logger.LogInformation(

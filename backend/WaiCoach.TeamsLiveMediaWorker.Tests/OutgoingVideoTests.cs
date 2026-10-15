@@ -80,6 +80,98 @@ public sealed class CoachPortraitPatternTests
         Assert.Equal("feminine", controller.PortraitStyle);
         Assert.False(silent.SequenceEqual(encoder.LastNv12!));
     }
+
+    [Fact]
+    public void MouthFollowsAudioLevel_AndClosesInSilence()
+    {
+        var pattern = new CoachPortraitPattern(usePhotos: false);
+        pattern.SetStyle("female");
+
+        var closed = pattern.NextNv12FromLevel(0);
+        Assert.Equal(0, pattern.MouthOpenness);
+
+        pattern.NextNv12FromLevel(0.12);
+        var open = pattern.NextNv12FromLevel(0.12);
+        Assert.True(pattern.MouthOpenness > 0.9);
+        Assert.False(closed.SequenceEqual(open));
+
+        for (var i = 0; i < 8; i++)
+        {
+            pattern.NextNv12FromLevel(0.003);
+        }
+
+        Assert.Equal(0, pattern.MouthOpenness);
+    }
+
+    [Fact]
+    public void PcmRms_MeasuresLoudness()
+    {
+        Assert.Equal(0, TeamsMediaService.PcmRms(new byte[640]));
+
+        var pcm = new byte[640];
+        for (var i = 0; i < 320; i++)
+        {
+            var sample = (short)(Math.Sin(i * 2 * Math.PI / 32) * short.MaxValue);
+            pcm[i * 2] = (byte)sample;
+            pcm[i * 2 + 1] = (byte)(sample >> 8);
+        }
+
+        Assert.InRange(TeamsMediaService.PcmRms(pcm), 0.69, 0.72);
+    }
+
+    [Fact]
+    public void PhotoPortrait_OpensJawOnlyWhenSpeaking()
+    {
+        var photo = CoachPhotoPortrait.ForStyle("feminine");
+        Assert.NotNull(photo);
+        Assert.True(photo!.HasMouth);
+        Assert.Same(photo, CoachPhotoPortrait.ForStyle("neutral"));
+
+        var frameSize = CoachPhotoPortrait.Width * CoachPhotoPortrait.Height * 3 / 2;
+        var silent = new byte[frameSize];
+        var half = new byte[frameSize];
+        var open = new byte[frameSize];
+        photo.Render(silent, 0);
+        photo.Render(half, 0.5);
+        photo.Render(open, 1);
+
+        Assert.False(silent.SequenceEqual(open));
+        Assert.False(half.SequenceEqual(open));
+
+        var previewDir = Environment.GetEnvironmentVariable("WAICOACH_PORTRAIT_PREVIEW");
+        if (!string.IsNullOrWhiteSpace(previewDir))
+        {
+            Directory.CreateDirectory(previewDir);
+            Nv12Preview.Save(silent, Path.Combine(previewDir, "portrait-silent.png"));
+            Nv12Preview.Save(half, Path.Combine(previewDir, "portrait-half.png"));
+            Nv12Preview.Save(open, Path.Combine(previewDir, "portrait-open.png"));
+        }
+    }
+}
+
+internal static class Nv12Preview
+{
+    public static void Save(byte[] nv12, string path)
+    {
+        const int w = CoachPhotoPortrait.Width, h = CoachPhotoPortrait.Height;
+        using var bmp = new System.Drawing.Bitmap(w, h);
+        for (var y = 0; y < h; y++)
+        {
+            for (var x = 0; x < w; x++)
+            {
+                var c = nv12[y * w + x] - 16;
+                var uv = w * h + (y / 2) * w + (x & ~1);
+                var d = nv12[uv] - 128;
+                var e = nv12[uv + 1] - 128;
+                int r = Math.Clamp((298 * c + 409 * e + 128) >> 8, 0, 255);
+                int g = Math.Clamp((298 * c - 100 * d - 208 * e + 128) >> 8, 0, 255);
+                int b = Math.Clamp((298 * c + 516 * d + 128) >> 8, 0, 255);
+                bmp.SetPixel(x, y, System.Drawing.Color.FromArgb(r, g, b));
+            }
+        }
+
+        bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+    }
 }
 
 public sealed class OutgoingVideoControllerTests

@@ -30,13 +30,15 @@ public sealed class OutgoingVideoSession : IOutgoingVideoSink, IDisposable
         IH264Encoder encoder,
         ILogger logger,
         IOutgoingVideoSink? testSink = null,
-        Func<bool>? isSpeaking = null)
+        Func<bool>? isSpeaking = null,
+        Func<double>? mouthLevel = null)
     {
         _encoder = encoder;
         _logger = logger;
         _testSink = testSink;
         _controller = new OutgoingVideoController(encoder, logger);
         _controller.SetSpeakingSource(isSpeaking);
+        _controller.SetMouthLevelSource(mouthLevel);
     }
 
     public OutgoingVideoController Controller => _controller;
