@@ -84,7 +84,7 @@ export default function LearnerMeetingsPage() {
     setHint(null)
     setError(null)
     if (openTeamsMeetingWindow(row)) {
-      setHint('Teams is opening. If live audio connects, speak in the meeting. Otherwise answer the incoming WAI Coach one-to-one call.')
+      setHint('Opening Teams and starting the coach. Wait for the next message before you speak.')
     }
     try {
       const updated = await joinMeetingLive(row.id)

@@ -24,7 +24,7 @@ import {
 } from '@mui/material'
 import { useNavigate } from 'react-router-dom'
 import { getApiErrorMessage } from '../../api/client'
-import { copyText, isLiveWorkerJoin, joinLiveStatusMessage, meetingCanViewFeedback, openTeamsMeetingWindow, resolveMeetingJoinUrl } from '../../utils/appRoutes'
+import { copyText, joinLiveStatusMessage, meetingCanViewFeedback, openTeamsMeetingWindow, resolveMeetingJoinUrl } from '../../utils/appRoutes'
 import {
   createMeetingSchedule,
   getAdminParticipants,
@@ -157,7 +157,7 @@ export default function MeetingsPage() {
 
   async function handleJoinLive(row: MeetingSchedule) {
     if (openTeamsMeetingWindow(row)) {
-      showToast('Teams is opening. If live audio fails, WAI Coach will ring the learner for a one-to-one call.', 'info')
+      showToast('Opening Teams and starting the coach. The next message says whether live audio connected.', 'info')
     }
     try {
       const updated = await joinMeetingLive(row.id)

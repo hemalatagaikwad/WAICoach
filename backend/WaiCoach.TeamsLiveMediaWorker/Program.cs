@@ -64,18 +64,38 @@ builder.Services.AddHostedService<Worker>();
 
 var app = builder.Build();
 
-app.MapPost("/internal/join/{meetingId:guid}", async (
+app.MapPost("/internal/join/{meetingId:guid}", (
     Guid meetingId,
     LiveJoinQueue queue,
-    TeamsCallService calls,
-    CancellationToken cancellationToken) =>
+    TeamsCallService calls) =>
 {
+    if (!queue.TryEnqueue(meetingId))
+    {
+        return Results.Conflict(new
+        {
+            message = "Join live is already in progress for this meeting."
+        });
+    }
+
     calls.BeginJoin(meetingId);
-    await queue.EnqueueAsync(meetingId, cancellationToken);
     return Results.Accepted();
 });
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
+
+app.MapGet("/health/ready", (TeamsCallService calls, TeamsMediaHostValidator validator) =>
+{
+    var issues = validator.Validate();
+    var ready = calls.IsLiveMediaConfigured && calls.IsMediaClientReady;
+    var body = new
+    {
+        status = ready ? "ready" : "not-ready",
+        configured = calls.IsLiveMediaConfigured,
+        mediaClientReady = calls.IsMediaClientReady,
+        preflightIssues = issues
+    };
+    return ready ? Results.Ok(body) : Results.Json(body, statusCode: StatusCodes.Status503ServiceUnavailable);
+});
 
 app.MapGet("/internal/media-status", (TeamsCallService calls, TeamsMediaService media, TeamsMediaHostValidator validator) =>
 {

@@ -19,6 +19,7 @@ public class MeetingSchedulesController : ControllerBase
     private readonly IMeetingVoiceCallService _voiceCallService;
     private readonly IPostMeetingFeedbackNotifier _feedbackNotifier;
     private readonly ILiveMediaWorkerNotifier _liveWorker;
+    private readonly LiveMediaWorkerOptions _liveWorkerOptions;
     private readonly AppOptions _appOptions;
     private readonly ILogger<MeetingSchedulesController> _logger;
 
@@ -29,6 +30,7 @@ public class MeetingSchedulesController : ControllerBase
         IMeetingVoiceCallService voiceCallService,
         IPostMeetingFeedbackNotifier feedbackNotifier,
         ILiveMediaWorkerNotifier liveWorker,
+        IOptions<LiveMediaWorkerOptions> liveWorkerOptions,
         IOptions<AppOptions> appOptions,
         ILogger<MeetingSchedulesController> logger)
     {
@@ -38,6 +40,7 @@ public class MeetingSchedulesController : ControllerBase
         _voiceCallService = voiceCallService;
         _feedbackNotifier = feedbackNotifier;
         _liveWorker = liveWorker;
+        _liveWorkerOptions = liveWorkerOptions.Value;
         _appOptions = appOptions.Value;
         _logger = logger;
     }
@@ -462,20 +465,22 @@ public class MeetingSchedulesController : ControllerBase
 
         if (!liveAttached)
         {
-            if (liveReady)
+            _logger.LogWarning(
+                "JoinResult=Failed Mode={Mode} MeetingId={MeetingId} CallId={CallId} State={State} Reason={Reason} FallbackToOneToOne={Fallback}",
+                liveReady ? "LiveMedia" : "WorkerNotReady",
+                id,
+                joinWait?.LastCallId ?? "(none)",
+                joinWait?.LastCallState ?? "(unknown)",
+                joinWait?.LastTerminateReason ?? "(none)",
+                _liveWorkerOptions.FallbackToOneToOneCall);
+
+            if (!_liveWorkerOptions.FallbackToOneToOneCall)
             {
-                _logger.LogWarning(
-                    "Live meeting audio did not attach for {MeetingId}. Starting a one-to-one coach call for real-time two-way voice. call={CallId} state={State} reason={Reason}",
-                    id,
-                    joinWait?.LastCallId ?? "(none)",
-                    joinWait?.LastCallState ?? "(unknown)",
-                    joinWait?.LastTerminateReason ?? "(none)");
-            }
-            else
-            {
-                _logger.LogInformation(
-                    "Live media worker is not configured for {MeetingId}; starting a one-to-one coach call so the learner can talk and get replies.",
-                    id);
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new
+                {
+                    message = "Live meeting audio did not connect. A one-to-one call was not started.",
+                    detail = joinWait?.LastTerminateReason
+                });
             }
 
             try

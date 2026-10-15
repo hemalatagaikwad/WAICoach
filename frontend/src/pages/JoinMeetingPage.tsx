@@ -109,7 +109,7 @@ export default function JoinMeetingPage() {
     setCallHint(null)
     const openedTeams = openTeamsMeetingWindow(meeting)
     if (openedTeams) {
-      setCallHint('Teams is opening. If live audio connects, speak in the meeting. Otherwise WAI Coach will ring you for a one-to-one call — answer it to talk in real time.')
+      setCallHint('Opening Teams and starting the coach. Wait for the next message before you speak.')
     }
     try {
       setCurrentUserId(meeting.userId)

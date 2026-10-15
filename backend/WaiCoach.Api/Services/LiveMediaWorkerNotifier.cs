@@ -65,10 +65,12 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
             {
                 using var response = await _httpClient.PostAsync(uri, content: null, cancellationToken);
                 var body = await response.Content.ReadAsStringAsync(cancellationToken);
-                if (response.IsSuccessStatusCode)
+                if (response.IsSuccessStatusCode || response.StatusCode == System.Net.HttpStatusCode.Conflict)
                 {
                     _logger.LogInformation(
-                        "Notified TeamsLiveMediaWorker at {Origin} for meeting {MeetingId} ({Status})",
+                        response.StatusCode == System.Net.HttpStatusCode.Conflict
+                            ? "TeamsLiveMediaWorker at {Origin} already has Join live in progress for meeting {MeetingId}."
+                            : "Notified TeamsLiveMediaWorker at {Origin} for meeting {MeetingId} ({Status})",
                         origin,
                         meetingId,
                         (int)response.StatusCode);

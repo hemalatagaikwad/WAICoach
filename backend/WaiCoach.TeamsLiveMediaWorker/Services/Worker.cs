@@ -69,7 +69,7 @@ public sealed class Worker : BackgroundService
 
         if (_teamsCall.IsLiveMediaConfigured)
         {
-            _hostValidator.Validate();
+            _hostValidator.Validate(force: true);
             try
             {
                 _teamsCall.EnsureInitialized();
@@ -124,6 +124,10 @@ public sealed class Worker : BackgroundService
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Live join failed for meeting {MeetingId}.", meetingId);
+            }
+            finally
+            {
+                _joins.Complete(meetingId);
             }
         }
     }

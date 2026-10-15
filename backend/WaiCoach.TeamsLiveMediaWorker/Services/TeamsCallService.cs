@@ -413,8 +413,20 @@ public sealed class TeamsCallService
             var graphLogger = new GraphLogger("WaiCoach.TeamsLiveMediaWorker");
             var builder = new CommunicationsClientBuilder("WaiCoach.TeamsLiveMediaWorker", _graph.ClientId, graphLogger);
             var auth = new GraphRequestAuthProvider(_graph, _jwtValidator, graphLogger);
-            const string serviceFqdn = "waicoach.resourceprojects.in";
-            var publicIp = IPAddress.Parse("20.219.33.93");
+            var serviceFqdn = _media.ServiceFqdn.Trim();
+            if (string.IsNullOrWhiteSpace(serviceFqdn))
+            {
+                throw new InvalidOperationException(
+                    "TeamsMedia:ServiceFqdn is empty. Set it to the public DNS name Teams uses for this worker.");
+            }
+
+            var publicIp = IPAddress.Any;
+            if (!string.IsNullOrWhiteSpace(_media.InstancePublicIpAddress)
+                && !IPAddress.TryParse(_media.InstancePublicIpAddress.Trim(), out publicIp))
+            {
+                throw new InvalidOperationException(
+                    $"TeamsMedia:InstancePublicIpAddress '{_media.InstancePublicIpAddress}' is not an IP address.");
+            }
 
             var instance = new MediaPlatformInstanceSettings
             {

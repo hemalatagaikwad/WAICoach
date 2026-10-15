@@ -22,9 +22,14 @@ public sealed class TeamsMediaHostValidator
         "Microsoft Azure RSA TLS Issuing CA 08"
     ];
 
+    private static readonly TimeSpan CacheDuration = TimeSpan.FromMinutes(2);
+
     private readonly TeamsMediaOptions _media;
     private readonly MicrosoftGraphOptions _graph;
     private readonly ILogger<TeamsMediaHostValidator> _logger;
+    private readonly object _cacheGate = new();
+    private IReadOnlyList<string>? _cachedIssues;
+    private DateTime _cachedAtUtc;
 
     public TeamsMediaHostValidator(
         IOptions<TeamsMediaOptions> media,
@@ -36,7 +41,29 @@ public sealed class TeamsMediaHostValidator
         _logger = logger;
     }
 
-    public IReadOnlyList<string> Validate()
+    public IReadOnlyList<string> Validate(bool force = false)
+    {
+        lock (_cacheGate)
+        {
+            if (!force
+                && _cachedIssues is not null
+                && DateTime.UtcNow - _cachedAtUtc < CacheDuration)
+            {
+                return _cachedIssues;
+            }
+        }
+
+        var issues = ValidateUncached();
+        lock (_cacheGate)
+        {
+            _cachedIssues = issues;
+            _cachedAtUtc = DateTime.UtcNow;
+        }
+
+        return issues;
+    }
+
+    private IReadOnlyList<string> ValidateUncached()
     {
         var issues = new List<string>();
 

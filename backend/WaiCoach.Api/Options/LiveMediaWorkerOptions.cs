@@ -10,6 +10,11 @@ public sealed class LiveMediaWorkerOptions
     /// <summary>Tried when NotifyUrl times out or returns a non-success status.</summary>
     public string? FallbackNotifyUrl { get; set; }
 
+    /// <summary>
+    /// When live meeting audio does not attach, ring the learner with a one-to-one Teams call.
+    /// </summary>
+    public bool FallbackToOneToOneCall { get; set; } = true;
+
     public IReadOnlyList<string> NotifyCandidates()
     {
         var urls = new List<string>();
