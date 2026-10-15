@@ -9,9 +9,8 @@ using System.Text.Json;
 namespace WaiCoach.TeamsLiveMediaWorker.Services;
 
 /// <summary>
-/// Coach photo from CoachPhotos/{style}.jpg|png with an optional {style}.json sidecar:
-/// crop (source pixels) and mouth (source pixels: x, y = line between the lips, width, jawDepth, maxOpen).
-/// The photo is fitted inside 640x360 over a blurred copy of itself. Speaking drops the jaw below the mouth line.
+/// Coach photo from CoachPhotos/{style}.jpg. An optional {style}-open.jpg is blended over the lips while speaking,
+/// and {style}.json gives the crop plus mouth and eye ovals in source pixels. Eyes blink on their own.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class CoachPhotoPortrait
@@ -23,18 +22,22 @@ public sealed class CoachPhotoPortrait
     private static readonly ConcurrentDictionary<string, CoachPhotoPortrait?> Cache = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly byte[] _base;
-    private readonly MouthGeometry? _mouth;
+    private readonly byte[]? _speaking;
+    private readonly MouthBlend? _mouth;
+    private readonly Eye[] _eyes;
 
-    private CoachPhotoPortrait(string sourcePath, byte[] baseNv12, MouthGeometry? mouth)
+    private CoachPhotoPortrait(string sourcePath, byte[] baseNv12, byte[]? speakingNv12, MouthBlend? mouth, Eye[] eyes)
     {
         SourcePath = sourcePath;
         _base = baseNv12;
+        _speaking = speakingNv12;
         _mouth = mouth;
+        _eyes = eyes;
     }
 
     public string SourcePath { get; }
 
-    public bool HasMouth => _mouth is not null;
+    public bool HasMouth => _speaking is not null && _mouth is not null;
 
     public static string DefaultDirectory => Path.Combine(AppContext.BaseDirectory, "CoachPhotos");
 
@@ -54,10 +57,16 @@ public sealed class CoachPhotoPortrait
         => Cache.GetOrAdd(Path.Combine(directory, style), key =>
         {
             var path = Extensions.Select(ext => key + ext).FirstOrDefault(File.Exists);
-            return path is null ? null : FromFile(path, key + ".json");
+            if (path is null)
+            {
+                return null;
+            }
+
+            var openPath = Extensions.Select(ext => key + "-open" + ext).FirstOrDefault(File.Exists);
+            return FromFile(path, key + ".json", openPath);
         });
 
-    public static CoachPhotoPortrait FromFile(string imagePath, string? sidecarPath)
+    public static CoachPhotoPortrait FromFile(string imagePath, string? sidecarPath, string? openImagePath = null)
     {
         using var source = new Bitmap(imagePath);
         var settings = ReadSettings(sidecarPath);
@@ -79,130 +88,155 @@ public sealed class CoachPhotoPortrait
             g.DrawImage(source, fit, crop, GraphicsUnit.Pixel);
         }
 
-        MouthGeometry? mouth = null;
-        if (settings?.Mouth is { Width: > 0 } m)
+        var closed = ToNv12(frame);
+        byte[]? speaking = null;
+        MouthBlend? mouth = null;
+        if (openImagePath is not null && File.Exists(openImagePath) && settings?.OpenMouth is { Width: > 0 } openMouth && settings.Mouth is { Width: > 0 } closedMouth)
         {
-            mouth = new MouthGeometry(
-                fit.X + (m.X - crop.X) * scale,
-                fit.Y + (m.Y - crop.Y) * scale,
-                m.Width * scale / 2,
-                Math.Max(4, m.JawDepth * scale),
-                Math.Max(2, (m.UpperDepth > 0 ? m.UpperDepth : 12) * scale),
-                Math.Max(2, m.MaxOpen * scale));
+            using var openSource = new Bitmap(openImagePath);
+            using var openFrame = new Bitmap(Width, Height, PixelFormat.Format24bppRgb);
+            using (var g = Graphics.FromImage(openFrame))
+            {
+                DrawBlurredBackground(g, openSource, crop);
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(openSource, fit, crop, GraphicsUnit.Pixel);
+            }
+
+            var closedAt = Place(crop, fit, scale, closedMouth);
+            var openAt = Place(crop, fit, scale, openMouth);
+            speaking = ToNv12(openFrame);
+            mouth = new MouthBlend(closedAt.X, closedAt.Y, openAt.Rx, openAt.Ry, openAt.X - closedAt.X, openAt.Y - closedAt.Y);
         }
 
-        return new CoachPhotoPortrait(imagePath, ToNv12(frame), mouth);
+        var eyes = (settings?.Eyes ?? [])
+            .Where(eye => eye.Width > 0 && eye.Height > 0)
+            .Select(eye =>
+            {
+                var placed = Place(crop, fit, scale, eye);
+                return new Eye(placed.X, placed.Y, placed.Rx, placed.Ry);
+            })
+            .ToArray();
+
+        return new CoachPhotoPortrait(imagePath, closed, speaking, mouth, eyes);
     }
 
-    /// <param name="openness">0 = photo as is, 1 = jaw fully dropped.</param>
-    public void Render(Span<byte> destination, double openness)
+    /// <param name="openness">0 = resting smile, 1 = the speaking photo's mouth.</param>
+    /// <param name="blink">0 = eyes open, 1 = eyes closed.</param>
+    public void Render(Span<byte> destination, double openness, double blink = 0)
     {
         _base.CopyTo(destination);
-        if (_mouth is not { } mouth || openness < 0.03)
+        if (_speaking is not null && _mouth is { } mouth && openness >= 0.03)
         {
-            return;
+            BlendMouth(destination, _speaking, mouth, Math.Clamp(openness, 0, 1));
         }
 
-        OpenJaw(destination, mouth, Math.Clamp(openness, 0, 1) * mouth.MaxOpen);
+        if (blink >= 0.04)
+        {
+            foreach (var eye in _eyes)
+            {
+                CloseEye(destination, eye, Math.Clamp(blink, 0, 1));
+            }
+        }
     }
 
-    private static void OpenJaw(Span<byte> frame, MouthGeometry mouth, double open)
+    private static void BlendMouth(Span<byte> frame, byte[] speaking, MouthBlend mouth, double openness)
     {
-        var src = frame.ToArray();
         var ySize = Width * Height;
-        var left = Math.Max(0, (int)Math.Floor(mouth.X - mouth.HalfWidth));
-        var right = Math.Min(Width - 1, (int)Math.Ceiling(mouth.X + mouth.HalfWidth));
-        var top = Math.Max(0, (int)Math.Floor(mouth.Y - mouth.UpperDepth));
-        var bottom = Math.Min(Height - 1, (int)Math.Ceiling(mouth.Y + mouth.JawDepth));
-
-        for (var x = left; x <= right; x++)
+        var left = Math.Max(0, (int)Math.Floor(mouth.X - mouth.Rx));
+        var right = Math.Min(Width - 1, (int)Math.Ceiling(mouth.X + mouth.Rx));
+        var top = Math.Max(0, (int)Math.Floor(mouth.Y - mouth.Ry));
+        var bottom = Math.Min(Height - 1, (int)Math.Ceiling(mouth.Y + mouth.Ry));
+        for (var y = top; y <= bottom; y++)
         {
-            var t = (x - mouth.X) / mouth.HalfWidth;
-            var shape = 1 - t * t;
-            if (shape <= 0)
+            for (var x = left; x <= right; x++)
             {
-                continue;
-            }
-
-            var drop = open * Math.Pow(shape, 0.75);
-            for (var y = top; y <= bottom; y++)
-            {
-                var (sourceY, interior) = SourceRow(y, mouth, drop);
-                frame[y * Width + x] = interior >= 0
-                    ? InteriorLuma(interior)
-                    : SampleLuma(src, x, sourceY);
-            }
-        }
-
-        for (var y = top & ~1; y <= bottom; y += 2)
-        {
-            for (var x = left & ~1; x <= right; x += 2)
-            {
-                var t = (x + 0.5 - mouth.X) / mouth.HalfWidth;
-                var shape = 1 - t * t;
-                if (shape <= 0)
+                var weight = openness * Feather(x, y, mouth.X, mouth.Y, mouth.Rx, mouth.Ry);
+                if (weight < 0.02)
                 {
                     continue;
                 }
 
-                var drop = open * Math.Pow(shape, 0.75);
-                var (sourceY, interior) = SourceRow(y + 0.5, mouth, drop);
-                var uv = ySize + (y / 2) * Width + x;
-                if (interior >= 0)
+                var sx = Math.Clamp((int)Math.Round(x + mouth.OffsetX), 0, Width - 1);
+                var sy = Math.Clamp((int)Math.Round(y + mouth.OffsetY), 0, Height - 1);
+                var at = y * Width + x;
+                frame[at] = Lerp(frame[at], speaking[sy * Width + sx], weight);
+                if ((y & 1) == 0 && (x & 1) == 0)
                 {
-                    frame[uv] = 124;
-                    frame[uv + 1] = 146;
-                }
-                else
-                {
-                    var row = Math.Clamp((int)Math.Round(sourceY) / 2, 0, Height / 2 - 1);
-                    var from = ySize + row * Width + x;
-                    frame[uv] = src[from];
-                    frame[uv + 1] = src[from + 1];
+                    var uv = ySize + (y / 2) * Width + x;
+                    var from = ySize + (sy / 2) * Width + (sx & ~1);
+                    frame[uv] = Lerp(frame[uv], speaking[from], weight);
+                    frame[uv + 1] = Lerp(frame[uv + 1], speaking[from + 1], weight);
                 }
             }
         }
     }
 
-    /// <summary>
-    /// Lower lip and jaw move down by 3/4 of the opening, upper lip and teeth up by 1/4, both fading out with distance.
-    /// Returns the photo row to sample, or interior 0..1 (top..bottom of the opening) when the row is inside the mouth.
-    /// </summary>
-    private static (double SourceY, double Interior) SourceRow(double y, MouthGeometry mouth, double drop)
+    private static void CloseEye(Span<byte> frame, Eye eye, double blink)
     {
-        var down = drop * 0.75;
-        var up = drop * 0.25;
-        var gapBelow = down / (1 + down / mouth.JawDepth);
-        var gapAbove = up / (1 + up / mouth.UpperDepth);
-        if (y >= mouth.Y - gapAbove && y < mouth.Y + gapBelow)
+        var ySize = Width * Height;
+        var left = Math.Max(0, (int)Math.Floor(eye.X - eye.Rx));
+        var right = Math.Min(Width - 1, (int)Math.Ceiling(eye.X + eye.Rx));
+        var top = Math.Max(0, (int)Math.Floor(eye.Y - eye.Ry));
+        var bottom = Math.Min(Height - 1, (int)Math.Ceiling(eye.Y + eye.Ry));
+        var skinY = Math.Min(Height - 1, bottom + 3);
+        var span = Math.Max(1, bottom - top);
+        for (var y = top; y <= bottom; y++)
         {
-            var span = Math.Max(0.5, gapAbove + gapBelow);
-            return (0, (y - (mouth.Y - gapAbove)) / span);
+            var down = (y - top) / (double)span;
+            if (down > blink)
+            {
+                continue;
+            }
+
+            var lash = blink - down < 0.16;
+            for (var x = left; x <= right; x++)
+            {
+                var weight = Feather(x, y, eye.X, eye.Y, eye.Rx, eye.Ry);
+                if (weight <= 0)
+                {
+                    continue;
+                }
+
+                var at = y * Width + x;
+                var skin = frame[skinY * Width + x];
+                if (lash)
+                {
+                    skin = (byte)Math.Max(16, skin - 55);
+                }
+
+                frame[at] = Lerp(frame[at], skin, weight);
+                if ((y & 1) == 0 && (x & 1) == 0)
+                {
+                    var uv = ySize + (y / 2) * Width + x;
+                    var from = ySize + (skinY / 2) * Width + (x & ~1);
+                    frame[uv] = Lerp(frame[uv], frame[from], weight);
+                    frame[uv + 1] = Lerp(frame[uv + 1], frame[from + 1], weight);
+                }
+            }
+        }
+    }
+
+    private static double Feather(double x, double y, double cx, double cy, double rx, double ry)
+    {
+        var d = ((x - cx) * (x - cx)) / (rx * rx) + ((y - cy) * (y - cy)) / (ry * ry);
+        if (d >= 1)
+        {
+            return 0;
         }
 
-        if (y >= mouth.Y)
-        {
-            var depth = (y - mouth.Y) / mouth.JawDepth;
-            return (depth >= 1 ? y : y - down * (1 - depth), -1);
-        }
-
-        var height = (mouth.Y - y) / mouth.UpperDepth;
-        return (height >= 1 ? y : y + up * (1 - height), -1);
+        return d <= 0.28 ? 1 : (1 - d) / 0.72;
     }
 
-    private static byte InteriorLuma(double interior)
-    {
-        var fromCenter = Math.Abs(interior * 2 - 1);
-        return (byte)(36 + 44 * fromCenter * fromCenter * fromCenter);
-    }
+    private static byte Lerp(byte from, byte to, double weight)
+        => (byte)Math.Round(from + (to - from) * weight);
 
-    private static byte SampleLuma(byte[] src, int x, double y)
-    {
-        var y0 = Math.Clamp((int)Math.Floor(y), 0, Height - 1);
-        var y1 = Math.Min(Height - 1, y0 + 1);
-        var f = y - Math.Floor(y);
-        return (byte)Math.Round(src[y0 * Width + x] * (1 - f) + src[y1 * Width + x] * f);
-    }
+    private static Placed Place(Rectangle crop, Rectangle fit, double scale, OvalSettings oval)
+        => new(
+            fit.X + (oval.X - crop.X) * scale,
+            fit.Y + (oval.Y - crop.Y) * scale,
+            Math.Max(2, oval.Width * scale / 2),
+            Math.Max(2, oval.Height * scale / 2));
 
     private static void DrawBlurredBackground(Graphics g, Image source, Rectangle crop)
     {
@@ -292,11 +326,15 @@ public sealed class CoachPhotoPortrait
             new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
     }
 
-    private readonly record struct MouthGeometry(double X, double Y, double HalfWidth, double JawDepth, double UpperDepth, double MaxOpen);
+    private readonly record struct Placed(double X, double Y, double Rx, double Ry);
 
-    private sealed record PhotoSettings(CropSettings? Crop, MouthSettings? Mouth);
+    private readonly record struct MouthBlend(double X, double Y, double Rx, double Ry, double OffsetX, double OffsetY);
+
+    private readonly record struct Eye(double X, double Y, double Rx, double Ry);
+
+    private sealed record PhotoSettings(CropSettings? Crop, OvalSettings? Mouth, OvalSettings? OpenMouth, OvalSettings[]? Eyes);
 
     private sealed record CropSettings(int X, int Y, int Width, int Height);
 
-    private sealed record MouthSettings(double X, double Y, double Width, double JawDepth, double UpperDepth, double MaxOpen);
+    private sealed record OvalSettings(double X, double Y, double Width, double Height);
 }

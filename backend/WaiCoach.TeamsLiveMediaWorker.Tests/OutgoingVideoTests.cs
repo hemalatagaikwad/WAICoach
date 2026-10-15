@@ -131,12 +131,17 @@ public sealed class CoachPortraitPatternTests
         var silent = new byte[frameSize];
         var half = new byte[frameSize];
         var open = new byte[frameSize];
-        photo.Render(silent, 0);
-        photo.Render(half, 0.5);
-        photo.Render(open, 1);
+        photo.Render(silent, 0, 0);
+        photo.Render(half, 0.5, 0);
+        photo.Render(open, 1, 0);
+        var blink = new byte[frameSize];
+        photo.Render(blink, 0, 1);
 
         Assert.False(silent.SequenceEqual(open));
         Assert.False(half.SequenceEqual(open));
+        Assert.False(silent.SequenceEqual(blink));
+        Assert.Equal(1, CoachPortraitPattern.BlinkAmount(1));
+        Assert.Equal(0, CoachPortraitPattern.BlinkAmount(20));
 
         var previewDir = Environment.GetEnvironmentVariable("WAICOACH_PORTRAIT_PREVIEW");
         if (!string.IsNullOrWhiteSpace(previewDir))
@@ -145,6 +150,7 @@ public sealed class CoachPortraitPatternTests
             Nv12Preview.Save(silent, Path.Combine(previewDir, "portrait-silent.png"));
             Nv12Preview.Save(half, Path.Combine(previewDir, "portrait-half.png"));
             Nv12Preview.Save(open, Path.Combine(previewDir, "portrait-open.png"));
+            Nv12Preview.Save(blink, Path.Combine(previewDir, "portrait-blink.png"));
         }
     }
 }

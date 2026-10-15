@@ -60,6 +60,28 @@ public sealed class CoachPortraitPattern
 
     public double MouthOpenness => _openness;
 
+    /// <summary>0 open, 1 shut. A short blink about every 4.5 seconds, with a second blink every sixth time.</summary>
+    internal static double BlinkAmount(int frameIndex)
+    {
+        const int cycle = 135;
+        var t = frameIndex % cycle;
+        var cover = Lid(t);
+        if ((frameIndex / cycle) % 6 == 0)
+        {
+            cover = Math.Max(cover, Lid(t - 6));
+        }
+
+        return cover;
+    }
+
+    private static double Lid(int t) => t switch
+    {
+        0 => 0.55,
+        1 or 2 => 1,
+        3 => 0.35,
+        _ => 0,
+    };
+
     public byte[] NextNv12(bool speaking)
         => NextFrame(speaking && (_frameIndex / 4) % 2 == 0 ? 1 : 0);
 
@@ -81,7 +103,7 @@ public sealed class CoachPortraitPattern
         var frame = new byte[Width * Height * 3 / 2];
         if (_photo is { } photo && OperatingSystem.IsWindows())
         {
-            photo.Render(frame, openness);
+            photo.Render(frame, openness, BlinkAmount(_frameIndex));
         }
         else
         {
