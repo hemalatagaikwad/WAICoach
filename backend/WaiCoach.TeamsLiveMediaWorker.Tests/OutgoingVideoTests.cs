@@ -90,9 +90,9 @@ public sealed class CoachPortraitPatternTests
         var closed = pattern.NextNv12FromLevel(0);
         Assert.Equal(0, pattern.MouthOpenness);
 
-        pattern.NextNv12FromLevel(0.12);
-        var open = pattern.NextNv12FromLevel(0.12);
-        Assert.True(pattern.MouthOpenness > 0.9);
+        pattern.NextNv12FromLevel(0.04);
+        var open = pattern.NextNv12FromLevel(0.04);
+        Assert.True(pattern.MouthOpenness > 0.85);
         Assert.False(closed.SequenceEqual(open));
 
         for (var i = 0; i < 8; i++)

@@ -225,7 +225,7 @@ public sealed class CoachPhotoPortrait
             return 0;
         }
 
-        return d <= 0.28 ? 1 : (1 - d) / 0.72;
+        return d <= 0.72 ? 1 : (1 - d) / 0.28;
     }
 
     private static byte Lerp(byte from, byte to, double weight)

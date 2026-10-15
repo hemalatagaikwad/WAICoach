@@ -9,8 +9,8 @@ public sealed class CoachPortraitPattern
     public const int Width = OutgoingVideoSocketSettings.Width;
     public const int Height = OutgoingVideoSocketSettings.Height;
 
-    private const double SilenceRms = 0.012;
-    private const double FullOpenRms = 0.11;
+    private const double SilenceRms = 0.006;
+    private const double FullOpenRms = 0.035;
 
     private readonly string? _photoDirectory;
     private readonly bool _usePhotos;
@@ -88,8 +88,9 @@ public sealed class CoachPortraitPattern
     /// <param name="rms">RMS (0..1) of the audio being sent right now.</param>
     public byte[] NextNv12FromLevel(double rms)
     {
-        var target = Math.Clamp((rms - SilenceRms) / (FullOpenRms - SilenceRms), 0, 1);
-        _openness += (target - _openness) * (target > _openness ? 0.75 : 0.5);
+        var voiced = Math.Clamp((rms - SilenceRms) / (FullOpenRms - SilenceRms), 0, 1);
+        var target = voiced <= 0 ? 0 : Math.Pow(voiced, 0.45);
+        _openness += (target - _openness) * (target > _openness ? 0.9 : 0.55);
         if (_openness < 0.02)
         {
             _openness = 0;
