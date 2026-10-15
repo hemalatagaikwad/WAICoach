@@ -25,6 +25,7 @@ import {
 import { useNavigate } from 'react-router-dom'
 import { getApiErrorMessage } from '../../api/client'
 import { copyText, joinLiveStatusMessage, meetingCanViewFeedback, openTeamsMeetingWindow, resolveMeetingJoinUrl } from '../../utils/appRoutes'
+import { LiveVideoStatusBanner } from '../../components/LiveVideoStatusBanner'
 import {
   createMeetingSchedule,
   getAdminParticipants,
@@ -60,6 +61,7 @@ export default function MeetingsPage() {
   const [saving, setSaving] = useState(false)
   const [form, setForm] = useState(initialForm)
   const [shareMeeting, setShareMeeting] = useState<MeetingSchedule | null>(null)
+  const [liveVideoMeetingId, setLiveVideoMeetingId] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -161,6 +163,7 @@ export default function MeetingsPage() {
     }
     try {
       const updated = await joinMeetingLive(row.id)
+      setLiveVideoMeetingId(row.id)
       await load()
       showToast(joinLiveStatusMessage(updated), 'success')
     } catch (err) {
@@ -211,6 +214,8 @@ export default function MeetingsPage() {
           {error}
         </Alert>
       ) : null}
+
+      <LiveVideoStatusBanner meetingId={liveVideoMeetingId} />
 
       <Paper elevation={0} sx={{ p: 2, border: '1px solid', borderColor: 'divider' }}>
         {loading ? (

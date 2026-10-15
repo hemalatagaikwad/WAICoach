@@ -184,6 +184,27 @@ public class MeetingSchedulesController : ControllerBase
         return Ok(ToDto(meeting));
     }
 
+    [HttpGet("{id:guid}/live-video")]
+    public async Task<ActionResult<LiveVideoStatus>> LiveVideo(Guid id, CancellationToken cancellationToken)
+    {
+        var exists = await _db.MeetingSchedules.AsNoTracking().AnyAsync(x => x.Id == id, cancellationToken);
+        if (!exists)
+        {
+            return NotFound(new { message = "Meeting not found." });
+        }
+
+        var status = await _liveWorker.GetLiveVideoAsync(cancellationToken);
+        if (status is null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new
+            {
+                message = "Live media worker is not reachable."
+            });
+        }
+
+        return Ok(status);
+    }
+
     /// <summary>
     /// Learner join: starts a coaching session (AI opening) if needed and returns session + Teams join URL.
     /// </summary>

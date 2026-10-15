@@ -8,14 +8,15 @@ public interface IOutgoingVideoSink
 }
 
 /// <summary>
-/// Generates the test pattern, encodes H.264, and only sends while the sink is Active.
+/// Draws the coach portrait, encodes H.264, and only sends while the sink is Active.
 /// GOP: 30 frames (1s at 30fps). First frame and VideoKeyFrameNeeded force an IDR.
 /// </summary>
 public sealed class OutgoingVideoController
 {
     private readonly IH264Encoder _encoder;
-    private readonly ColorBarTestPattern _pattern = new();
+    private readonly CoachPortraitPattern _portrait = new();
     private readonly ILogger _logger;
+    private Func<bool>? _isSpeaking;
     private int _forceKeyFrame = 1;
     private int _sent;
     private int _skippedInactive;
@@ -27,13 +28,19 @@ public sealed class OutgoingVideoController
         _logger = logger;
     }
 
+    public string PortraitStyle => _portrait.Style;
+
+    public void SetSpeakingSource(Func<bool>? isSpeaking) => _isSpeaking = isSpeaking;
+
+    public void SetPortraitStyle(string? personaGender) => _portrait.SetStyle(personaGender);
+
     public int SentCount => Volatile.Read(ref _sent);
 
     public int SkippedWhileInactive => Volatile.Read(ref _skippedInactive);
 
     public int EncodeFailures => Volatile.Read(ref _encodeFailures);
 
-    public int PatternFrameIndex => _pattern.FrameIndex;
+    public int PatternFrameIndex => _portrait.FrameIndex;
 
     public void RequestKeyframe()
     {
@@ -45,9 +52,9 @@ public sealed class OutgoingVideoController
     {
         try
         {
-            var nv12 = _pattern.NextNv12();
+            var nv12 = _portrait.NextNv12(_isSpeaking?.Invoke() == true);
             var forceKey = Interlocked.Exchange(ref _forceKeyFrame, 0) == 1
-                || _pattern.FrameIndex % OutgoingVideoSocketSettings.GopFrames == 1;
+                || _portrait.FrameIndex % OutgoingVideoSocketSettings.GopFrames == 1;
             return _encoder.EncodeNv12(nv12, forceKey);
         }
         catch (Exception ex)
@@ -93,12 +100,13 @@ public sealed class OutgoingVideoController
             if (total == 1 || total % 90 == 0)
             {
                 _logger.LogInformation(
-                    "Outgoing test video sent. count={Count} keyframe={Keyframe} bytes={Bytes} width={Width} height={Height}",
+                    "Outgoing coach portrait sent. count={Count} keyframe={Keyframe} bytes={Bytes} width={Width} height={Height} style={Style}",
                     total,
                     frame.IsKeyFrame,
                     frame.AnnexB.Length,
                     frame.Width,
-                    frame.Height);
+                    frame.Height,
+                    _portrait.Style);
             }
         }
 

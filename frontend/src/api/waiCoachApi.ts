@@ -66,6 +66,19 @@ export async function joinMeetingLive(id: string): Promise<MeetingSchedule> {
   return data
 }
 
+export interface LiveVideoStatus {
+  learnerCameraOn: boolean
+  videoFramesReceived: number
+  coachPortraitStyle: string
+  coachSpeaking: boolean
+  coachVideoSending: boolean
+}
+
+export async function getMeetingLiveVideo(id: string): Promise<LiveVideoStatus> {
+  const { data } = await apiClient.get<LiveVideoStatus>(`/api/meetings/${id}/live-video`)
+  return data
+}
+
 export async function getScenarios(): Promise<Scenario[]> {
   const { data } = await apiClient.get<Scenario[]>('/api/scenarios')
   return data

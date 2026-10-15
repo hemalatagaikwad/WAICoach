@@ -26,12 +26,17 @@ public sealed class OutgoingVideoSession : IOutgoingVideoSink, IDisposable
     private long _nextTimestamp;
     private bool _disposed;
 
-    public OutgoingVideoSession(IH264Encoder encoder, ILogger logger, IOutgoingVideoSink? testSink = null)
+    public OutgoingVideoSession(
+        IH264Encoder encoder,
+        ILogger logger,
+        IOutgoingVideoSink? testSink = null,
+        Func<bool>? isSpeaking = null)
     {
         _encoder = encoder;
         _logger = logger;
         _testSink = testSink;
         _controller = new OutgoingVideoController(encoder, logger);
+        _controller.SetSpeakingSource(isSpeaking);
     }
 
     public OutgoingVideoController Controller => _controller;
@@ -77,7 +82,7 @@ public sealed class OutgoingVideoSession : IOutgoingVideoSink, IDisposable
                 return;
             }
 
-            _logger.LogInformation("Outgoing video send status is Active; starting test pattern.");
+            _logger.LogInformation("Outgoing video send status is Active; starting coach portrait.");
             PumpFrames(PrefillFrameCount);
             StartSendLoopIfNeeded();
         }

@@ -13,6 +13,7 @@ import { ChatBubbleOutline, Groups, MicNone, PhoneInTalk } from '@mui/icons-mate
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { getApiErrorMessage } from '../api/client'
 import { callMeetingLearner, completeMeeting, getMeeting, joinMeeting, joinMeetingLive } from '../api/waiCoachApi'
+import { LiveVideoStatusBanner } from '../components/LiveVideoStatusBanner'
 import { setCurrentUserId } from '../currentUser'
 import {
   feedbackPath,
@@ -46,6 +47,7 @@ export default function JoinMeetingPage() {
   const [liveWaiting, setLiveWaiting] = useState(false)
   const [ending, setEnding] = useState(false)
   const [callHint, setCallHint] = useState<string | null>(null)
+  const [liveVideoMeetingId, setLiveVideoMeetingId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -115,6 +117,7 @@ export default function JoinMeetingPage() {
       setCurrentUserId(meeting.userId)
       const updated = await joinMeetingLive(meeting.id)
       setMeeting(updated)
+      setLiveVideoMeetingId(meeting.id)
       setCallHint(joinLiveStatusMessage(updated))
       if (isInMeetingCoachJoin(updated)) {
         setLiveWaiting(true)
@@ -288,6 +291,7 @@ export default function JoinMeetingPage() {
             onClick={() => void startTwoWayCall()}
           />
           {callHint ? <Alert severity="info">{callHint}</Alert> : null}
+          <LiveVideoStatusBanner meetingId={liveVideoMeetingId} />
           {(liveWaiting || isInMeetingCoachJoin(meeting)) && (
             <Paper sx={{ p: 2 }}>
               <Stack spacing={1.5} alignItems="flex-start">

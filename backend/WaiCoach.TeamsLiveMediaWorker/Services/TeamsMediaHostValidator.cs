@@ -108,11 +108,11 @@ public sealed class TeamsMediaHostValidator
             graphVersion,
             skypeVersion);
 
-        if (!string.Equals(graphVersion, "1.2.0.15690", StringComparison.Ordinal)
-            || !string.Equals(skypeVersion, "1.31.0.225", StringComparison.Ordinal))
+        if (!string.Equals(graphVersion, "1.2.0.18736", StringComparison.Ordinal)
+            || !string.Equals(skypeVersion, "1.33.0.258", StringComparison.Ordinal))
         {
             issues.Add(
-                $"Package mismatch causes 500/1203002. Pin Microsoft.Graph.Communications.Calls.Media=1.2.0.15690 and Microsoft.Skype.Bots.Media=1.31.0.225-preview (found Graph={graphVersion}, Skype={skypeVersion}). Run dotnet restore and republish on the VM.");
+                $"Package mismatch. Keep Microsoft.Graph.Communications.Calls.Media=1.2.0.18736 and Microsoft.Skype.Bots.Media=1.33.0.258-preview (found Graph={graphVersion}, Skype={skypeVersion}).");
         }
     }
 

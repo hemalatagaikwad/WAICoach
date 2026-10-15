@@ -46,6 +46,42 @@ public sealed class ColorBarTestPatternTests
     }
 }
 
+public sealed class CoachPortraitPatternTests
+{
+    [Fact]
+    public void Speaking_ChangesTheMouthPixels()
+    {
+        var silent = new byte[CoachPortraitPattern.Width * CoachPortraitPattern.Height * 3 / 2];
+        var talking = new byte[silent.Length];
+        CoachPortraitPattern.Render(silent, "female", mouthOpen: false, blink: false);
+        CoachPortraitPattern.Render(talking, "female", mouthOpen: true, blink: false);
+
+        Assert.False(silent.SequenceEqual(talking));
+        Assert.Equal("feminine", CoachPortraitPattern.StyleName("female"));
+        Assert.Equal("masculine", CoachPortraitPattern.StyleName("male"));
+        Assert.Equal("neutral", CoachPortraitPattern.StyleName(null));
+    }
+
+    [Fact]
+    public void Controller_UsesPortraitAndSpeakingSource()
+    {
+        var encoder = new FakeH264Encoder();
+        var sink = new FakeOutgoingVideoSink { IsSendActive = true };
+        var speaking = false;
+        var controller = new OutgoingVideoController(encoder, NullLogger.Instance);
+        controller.SetSpeakingSource(() => speaking);
+        controller.SetPortraitStyle("female");
+
+        controller.ProduceAndSend(sink, 0, 1);
+        var silent = encoder.LastNv12!.ToArray();
+        speaking = true;
+        controller.ProduceAndSend(sink, 10_000, 1);
+
+        Assert.Equal("feminine", controller.PortraitStyle);
+        Assert.False(silent.SequenceEqual(encoder.LastNv12!));
+    }
+}
+
 public sealed class OutgoingVideoControllerTests
 {
     [Fact]
@@ -306,6 +342,7 @@ public sealed class OutgoingVideoDoesNotStopAudioTests
     private sealed class NoopConversation : ILiveConversation
     {
         public Guid SessionId { get; } = Guid.NewGuid();
+        public string? CustomerVoiceName => null;
 
         public Task<ConversationTurnResult?> ReplyToTranscriptAsync(
             string transcript,
@@ -315,13 +352,17 @@ public sealed class OutgoingVideoDoesNotStopAudioTests
 
     private sealed class NoopTts : ITextToSpeechService
     {
-        public Task<byte[]?> SynthesizePcmAsync(string text, CancellationToken cancellationToken = default)
+        public Task<byte[]?> SynthesizePcmAsync(
+            string text,
+            CancellationToken cancellationToken = default,
+            string? voiceName = null)
             => Task.FromResult<byte[]?>(null);
 
         public Task SynthesizeStreamingAsync(
             string text,
             Action<byte[]> onPcmChunk,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            string? voiceName = null)
             => Task.CompletedTask;
 
         public string WriteWavFile(byte[] pcm, int sampleRate = 16000, string fileName = "phase6.wav")
@@ -372,6 +413,7 @@ internal sealed class FakeH264Encoder : IH264Encoder
     public int Height => OutgoingVideoSocketSettings.Height;
     public int FramesPerSecond => OutgoingVideoSocketSettings.FramesPerSecond;
     public List<bool> ForceKeyFlags { get; } = [];
+    public byte[]? LastNv12 { get; private set; }
 
     public EncodedVideoFrame EncodeNv12(ReadOnlySpan<byte> nv12, bool forceKeyFrame)
     {
@@ -380,6 +422,7 @@ internal sealed class FakeH264Encoder : IH264Encoder
             throw new EncoderUnavailableException("encoder failed");
         }
 
+        LastNv12 = nv12.ToArray();
         ForceKeyFlags.Add(forceKeyFrame);
         var nalType = forceKeyFrame ? (byte)0x65 : (byte)0x41;
         return new EncodedVideoFrame([0, 0, 0, 1, nalType, 0x00], forceKeyFrame, Width, Height);

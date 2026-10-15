@@ -16,6 +16,8 @@ public interface ILiveMediaWorkerNotifier
         CancellationToken cancellationToken = default);
 
     Task<LiveMediaSnapshot?> GetSnapshotAsync(CancellationToken cancellationToken = default);
+
+    Task<LiveVideoStatus?> GetLiveVideoAsync(CancellationToken cancellationToken = default);
 }
 
 public sealed record LiveJoinWaitResult(
@@ -31,6 +33,13 @@ public sealed record LiveMediaSnapshot(
     Guid? MeetingId,
     Guid? LastMeetingId,
     string? LastCallState);
+
+public sealed record LiveVideoStatus(
+    bool LearnerCameraOn,
+    int VideoFramesReceived,
+    string CoachPortraitStyle,
+    bool CoachSpeaking,
+    bool CoachVideoSending);
 
 public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
 {
@@ -115,6 +124,19 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
                 status.MeetingId,
                 status.LastMeetingId,
                 status.LastCallState);
+    }
+
+    public async Task<LiveVideoStatus?> GetLiveVideoAsync(CancellationToken cancellationToken = default)
+    {
+        var status = await ReadMediaStatusAsync(cancellationToken);
+        return status is null
+            ? null
+            : new LiveVideoStatus(
+                status.LearnerCameraOn,
+                status.VideoFramesReceived,
+                string.IsNullOrWhiteSpace(status.CoachPortraitStyle) ? "neutral" : status.CoachPortraitStyle,
+                status.CoachSpeaking,
+                status.CoachVideoSending);
     }
 
     public async Task<LiveJoinWaitResult> WaitUntilMediaAttachedAsync(
@@ -263,6 +285,17 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
         var lastCallId = ReadOptionalString(root, "lastCallId");
         var lastCallState = ReadOptionalString(root, "lastCallState");
         var lastTerminateReason = ReadOptionalString(root, "lastTerminateReason");
+        var learnerCameraOn = root.TryGetProperty("learnerCameraOn", out var cameraEl)
+            && cameraEl.ValueKind is System.Text.Json.JsonValueKind.True;
+        var videoFramesReceived = root.TryGetProperty("videoFramesReceived", out var framesEl)
+            && framesEl.TryGetInt32(out var frames)
+            ? frames
+            : 0;
+        var coachPortraitStyle = ReadOptionalString(root, "coachPortraitStyle");
+        var coachSpeaking = root.TryGetProperty("coachSpeaking", out var speakingEl)
+            && speakingEl.ValueKind is System.Text.Json.JsonValueKind.True;
+        var coachVideoSending = root.TryGetProperty("coachVideoSending", out var sendingEl)
+            && sendingEl.ValueKind is System.Text.Json.JsonValueKind.True;
 
         return new LiveMediaStatus(
             configured,
@@ -274,7 +307,12 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
             lastMeetingId,
             lastCallId,
             lastCallState,
-            lastTerminateReason);
+            lastTerminateReason,
+            learnerCameraOn,
+            videoFramesReceived,
+            coachPortraitStyle,
+            coachSpeaking,
+            coachVideoSending);
     }
 
     private static string? ReadOptionalString(System.Text.Json.JsonElement root, string name)
@@ -312,7 +350,12 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
         Guid? LastMeetingId,
         string? LastCallId = null,
         string? LastCallState = null,
-        string? LastTerminateReason = null);
+        string? LastTerminateReason = null,
+        bool LearnerCameraOn = false,
+        int VideoFramesReceived = 0,
+        string? CoachPortraitStyle = null,
+        bool CoachSpeaking = false,
+        bool CoachVideoSending = false);
 
     private static string Truncate(string? value)
     {

@@ -21,6 +21,10 @@ public sealed class TeamsMediaService : ITeamsAudioTransport
     private int _isPlaying;
     private int _receivedFrames;
     private int _videoReceiveActive;
+    private int _learnerCameraOn;
+    private long _videoFramesReceived;
+    private string? _learnerCameraParticipantId;
+    private string _portraitStyle = "neutral";
     private string? _subscribedParticipantId;
 
     public TeamsMediaService(ILogger<TeamsMediaService> logger)
@@ -42,6 +46,16 @@ public sealed class TeamsMediaService : ITeamsAudioTransport
 
     public bool IsVideoReceiveActive => Volatile.Read(ref _videoReceiveActive) == 1;
 
+    public bool LearnerCameraOn => Volatile.Read(ref _learnerCameraOn) == 1;
+
+    public int VideoFramesReceived => (int)Math.Min(int.MaxValue, Volatile.Read(ref _videoFramesReceived));
+
+    public string? LearnerCameraParticipantId => _learnerCameraParticipantId;
+
+    public string CoachPortraitStyle => _outgoingVideo?.Controller.PortraitStyle ?? _portraitStyle;
+
+    public bool CoachSpeaking => IsPlaying;
+
     public IncomingVideoPipeline? VideoPipeline => _videoPipeline;
 
     public IncomingVideoSubscriptionCoordinator VideoSubscriptions => _videoSubscriptions;
@@ -50,6 +64,20 @@ public sealed class TeamsMediaService : ITeamsAudioTransport
     {
         get => Volatile.Read(ref _isPlaying) == 1;
         set => Volatile.Write(ref _isPlaying, value ? 1 : 0);
+    }
+
+    public void NoteLearnerCamera(bool on, string? participantId)
+    {
+        Volatile.Write(ref _learnerCameraOn, on ? 1 : 0);
+        _learnerCameraParticipantId = on ? participantId : null;
+    }
+
+    public void SetCoachPortraitStyle(string? personaGender)
+    {
+        var style = CoachPortraitPattern.StyleName(personaGender);
+        _portraitStyle = style;
+        _outgoingVideo?.Controller.SetPortraitStyle(personaGender);
+        _logger.LogInformation("Coach portrait style set to {Style}.", _outgoingVideo?.Controller.PortraitStyle ?? style);
     }
 
     public event Action<byte[]>? PcmReceived;
@@ -308,6 +336,8 @@ public sealed class TeamsMediaService : ITeamsAudioTransport
             }
 
             Volatile.Write(ref _videoReceiveActive, 0);
+            Volatile.Write(ref _learnerCameraOn, 0);
+            _learnerCameraParticipantId = null;
             _subscribedParticipantId = null;
             _videoSubscriptions.Reset();
             _videoSocket = videoSocket;
@@ -362,7 +392,8 @@ public sealed class TeamsMediaService : ITeamsAudioTransport
                 return;
             }
 
-            _outgoingVideo = new OutgoingVideoSession(encoder, _logger);
+            _outgoingVideo = new OutgoingVideoSession(encoder, _logger, isSpeaking: () => IsPlaying);
+            _outgoingVideo.Controller.SetPortraitStyle(_portraitStyle);
             _outgoingVideo.Attach(sendVideoSocket);
             _logger.LogInformation(
                 "Outgoing video socket created. socketId={SocketId} direction=Sendonly format={Format} mediaType=Video",
@@ -452,6 +483,7 @@ public sealed class TeamsMediaService : ITeamsAudioTransport
                 SocketId: e.SocketId,
                 ParticipantId: _subscribedParticipantId);
             _videoPipeline?.TryEnqueue(frame);
+            Interlocked.Increment(ref _videoFramesReceived);
         }
         catch (Exception ex)
         {

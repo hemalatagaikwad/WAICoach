@@ -114,6 +114,12 @@ app.MapGet("/internal/media-status", (TeamsCallService calls, TeamsMediaService 
         lastCallState = calls.LastCallState,
         lastCallId = calls.LastCallId,
         lastTerminateReason = calls.LastTerminateReason,
+        learnerCameraOn = media.LearnerCameraOn,
+        learnerCameraParticipantId = media.LearnerCameraParticipantId,
+        videoFramesReceived = media.VideoFramesReceived,
+        coachPortraitStyle = media.CoachPortraitStyle,
+        coachSpeaking = media.CoachSpeaking,
+        coachVideoSending = media.IsVideoSendActive,
         preflightIssues = preflight,
         config
     });

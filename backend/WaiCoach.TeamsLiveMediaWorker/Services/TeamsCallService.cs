@@ -648,6 +648,24 @@ public sealed class TeamsCallService
         }
     }
 
+    private void NoteLearnerCamera(List<VideoParticipant> roster)
+    {
+        foreach (var participant in roster)
+        {
+            if (!IsConfirmedLearner(participant)
+                || participant.VideoMediaSourceId is not uint sourceId
+                || sourceId == 0)
+            {
+                continue;
+            }
+
+            _mediaService.NoteLearnerCamera(true, participant.Id);
+            return;
+        }
+
+        _mediaService.NoteLearnerCamera(false, null);
+    }
+
     internal static int CountConfirmedLearners(IEnumerable<VideoParticipant> roster)
         => roster.Count(IsConfirmedLearner);
 
@@ -677,6 +695,7 @@ public sealed class TeamsCallService
 
             var change = _mediaService.VideoSubscriptions.Evaluate(roster, _mediaService.IsVideoReceiveActive);
             _mediaService.ApplyVideoSubscription(change);
+            NoteLearnerCamera(roster);
         }
         catch (Exception ex)
         {

@@ -13,6 +13,7 @@ public sealed class LiveConversationHost : ILiveConversation
     private static readonly Guid DefaultUserId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
     private readonly WaiCoachApiClient _api;
+    private readonly TeamsMediaService _media;
     private readonly TeamsMediaOptions _options;
     private readonly ILogger<LiveConversationHost> _logger;
     private Guid _sessionId;
@@ -21,10 +22,12 @@ public sealed class LiveConversationHost : ILiveConversation
 
     public LiveConversationHost(
         WaiCoachApiClient api,
+        TeamsMediaService media,
         IOptions<TeamsMediaOptions> options,
         ILogger<LiveConversationHost> logger)
     {
         _api = api;
+        _media = media;
         _options = options.Value;
         _logger = logger;
     }
@@ -201,6 +204,8 @@ public sealed class LiveConversationHost : ILiveConversation
                 _customerVoiceName,
                 _sessionId);
         }
+
+        _media.SetCoachPortraitStyle(snapshot?.Scenario?.PersonaGender);
     }
 
     private async Task<Guid> EnsureSessionAsync(CancellationToken cancellationToken)

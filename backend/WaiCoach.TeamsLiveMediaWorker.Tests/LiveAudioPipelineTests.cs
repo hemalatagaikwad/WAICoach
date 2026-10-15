@@ -287,6 +287,7 @@ public sealed class LiveAudioPipelineTests
         private int _concurrent;
 
         public Guid SessionId { get; } = Guid.NewGuid();
+        public string? CustomerVoiceName => null;
         public int Calls => Volatile.Read(ref _calls);
         public int MaxConcurrent { get; private set; }
         public TimeSpan Delay { get; set; }
@@ -330,7 +331,10 @@ public sealed class LiveAudioPipelineTests
         public byte[] Audio { get; set; } = new byte[PcmFrameAssembler.Pcm16KMono20MsBytes];
         public TimeSpan StreamDelay { get; set; }
 
-        public Task<byte[]?> SynthesizePcmAsync(string text, CancellationToken cancellationToken = default)
+        public Task<byte[]?> SynthesizePcmAsync(
+            string text,
+            CancellationToken cancellationToken = default,
+            string? voiceName = null)
         {
             Calls++;
             LastText = text;
@@ -340,7 +344,8 @@ public sealed class LiveAudioPipelineTests
         public async Task SynthesizeStreamingAsync(
             string text,
             Action<byte[]> onPcmChunk,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            string? voiceName = null)
         {
             Calls++;
             LastText = text;
