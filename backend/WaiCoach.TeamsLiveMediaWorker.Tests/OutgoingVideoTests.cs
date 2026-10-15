@@ -234,6 +234,24 @@ public sealed class H264EncoderOutputTests
     }
 
     [Fact]
+    public void OpenH264Encoder_EmitsAnnexBIdr()
+    {
+        var created = OpenH264Encoder.TryCreate(NullLogger.Instance, out var encoder);
+        using (encoder)
+        {
+            Assert.True(created);
+            Assert.True(encoder.IsAvailable);
+            var nv12 = new byte[OutgoingVideoSocketSettings.Width * OutgoingVideoSocketSettings.Height * 3 / 2];
+            var frame = encoder.EncodeNv12(nv12, forceKeyFrame: true);
+            Assert.True(frame.AnnexB.Length > 0);
+            Assert.True(H264AnnexB.ContainsStartCode(frame.AnnexB));
+            Assert.True(H264AnnexB.ContainsIdr(frame.AnnexB));
+            Assert.Equal(OutgoingVideoSocketSettings.Width, frame.Width);
+            Assert.Equal(OutgoingVideoSocketSettings.Height, frame.Height);
+        }
+    }
+
+    [Fact]
     public void MediaFoundationEncoder_WhenAvailable_EmitsH264StartCodes()
     {
         var created = WindowsMediaFoundationH264Encoder.TryCreate(NullLogger.Instance, out var encoder);

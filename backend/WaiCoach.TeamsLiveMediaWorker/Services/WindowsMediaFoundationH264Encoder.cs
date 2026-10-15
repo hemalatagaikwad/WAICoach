@@ -148,7 +148,7 @@ public sealed class WindowsMediaFoundationH264Encoder : IH264Encoder
             OutgoingVideoSocketSettings.GopFrames);
     }
 
-    private static readonly Guid IID_IMFTransform = new("bf94c121-5b05-4e8c-9c2f-d8b8a6a6430b");
+    private static readonly Guid IID_IMFTransform = new("bf94c121-5b05-4e6c-bc00-3e5b9f9c0c4a");
     private const uint CLSCTX_INPROC_SERVER = 1;
 
     private static IMFTransform CreateH264Transform()
@@ -573,7 +573,7 @@ internal interface IMFActivate
 }
 
 [ComImport]
-[Guid("bf94c121-5b05-4e8c-9c2f-d8b8a6a6430b")]
+[Guid("bf94c121-5b05-4e6c-bc00-3e5b9f9c0c4a")]
 [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 internal interface IMFTransform
 {

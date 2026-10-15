@@ -372,6 +372,17 @@ public sealed class TeamsMediaService : ITeamsAudioTransport
         }
     }
 
+    private static bool TryCreateOutgoingEncoder(ILogger logger, out IH264Encoder encoder)
+    {
+        if (WindowsMediaFoundationH264Encoder.TryCreate(logger, out encoder) && encoder.IsAvailable)
+        {
+            return true;
+        }
+
+        encoder.Dispose();
+        return OpenH264Encoder.TryCreate(logger, out encoder);
+    }
+
     private void AttachOutgoingVideo(IVideoSocket? sendVideoSocket)
     {
         try
@@ -384,11 +395,11 @@ public sealed class TeamsMediaService : ITeamsAudioTransport
                 return;
             }
 
-            if (!WindowsMediaFoundationH264Encoder.TryCreate(_logger, out var encoder) || !encoder.IsAvailable)
+            if (!TryCreateOutgoingEncoder(_logger, out var encoder) || !encoder.IsAvailable)
             {
                 encoder.Dispose();
                 _logger.LogWarning(
-                    "Outgoing H.264 test video encoder is unavailable; the send socket will stay silent and audio continues.");
+                    "Outgoing H.264 encoder is unavailable; the send socket will stay silent and audio continues.");
                 return;
             }
 
