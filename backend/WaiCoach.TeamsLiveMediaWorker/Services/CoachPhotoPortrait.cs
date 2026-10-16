@@ -128,7 +128,8 @@ public sealed class CoachPhotoPortrait
         _base.CopyTo(destination);
         if (_speaking is not null && _mouth is { } mouth && openness >= 0.03)
         {
-            BlendMouth(destination, _speaking, mouth, Math.Clamp(openness, 0, 1));
+            // Cap the photo blend. A full swap of the speaking photo dirties the face.
+            BlendMouth(destination, _speaking, mouth, Math.Clamp(openness, 0, 1) * 0.4);
         }
 
         if (blink >= 0.04)
@@ -151,7 +152,7 @@ public sealed class CoachPhotoPortrait
         {
             for (var x = left; x <= right; x++)
             {
-                var weight = openness * Feather(x, y, mouth.X, mouth.Y, mouth.Rx, mouth.Ry);
+                var weight = openness * MouthFeather(x, y, mouth.X, mouth.Y, mouth.Rx, mouth.Ry);
                 if (weight < 0.02)
                 {
                     continue;
@@ -215,6 +216,18 @@ public sealed class CoachPhotoPortrait
                 }
             }
         }
+    }
+
+    /// <summary>Soft lip edge so the speaking photo does not leave a hard oval on the face.</summary>
+    private static double MouthFeather(double x, double y, double cx, double cy, double rx, double ry)
+    {
+        var d = ((x - cx) * (x - cx)) / (rx * rx) + ((y - cy) * (y - cy)) / (ry * ry);
+        if (d >= 1)
+        {
+            return 0;
+        }
+
+        return d <= 0.25 ? 1 : (1 - d) / 0.75;
     }
 
     private static double Feather(double x, double y, double cx, double cy, double rx, double ry)

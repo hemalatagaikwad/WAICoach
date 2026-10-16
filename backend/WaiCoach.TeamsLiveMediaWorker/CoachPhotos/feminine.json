@@ -1,7 +1,7 @@
 {
   "crop": { "x": 318, "y": 72, "width": 330, "height": 412 },
   "mouth": { "x": 482, "y": 284, "width": 72, "height": 36 },
-  "openMouth": { "x": 524, "y": 276, "width": 118, "height": 64 },
+  "openMouth": { "x": 524, "y": 280, "width": 62, "height": 26 },
   "eyes": [
     { "x": 466, "y": 207, "width": 48, "height": 26 },
     { "x": 538, "y": 214, "width": 50, "height": 36 }
