@@ -84,7 +84,8 @@ public sealed class CoachPortraitPatternTests
     [Fact]
     public void MouthFollowsAudioLevel_AndClosesInSilence()
     {
-        var pattern = new CoachPortraitPattern(usePhotos: false);
+        var pattern = new CoachPortraitPattern();
+        Assert.Null(pattern.PhotoPath);
         pattern.SetStyle("female");
 
         var closed = pattern.NextNv12FromLevel(0);
@@ -94,6 +95,19 @@ public sealed class CoachPortraitPatternTests
         var open = pattern.NextNv12FromLevel(0.04);
         Assert.True(pattern.MouthOpenness > 0.85);
         Assert.False(closed.SequenceEqual(open));
+
+        var previewDir = Environment.GetEnvironmentVariable("WAICOACH_PORTRAIT_PREVIEW");
+        if (!string.IsNullOrWhiteSpace(previewDir))
+        {
+            byte[] shown = open;
+            for (var i = 0; i < 6; i++)
+            {
+                shown = pattern.NextNv12FromLevel(0.04);
+            }
+
+            Directory.CreateDirectory(previewDir);
+            Nv12Preview.Save(shown, Path.Combine(previewDir, "portrait-drawn.png"));
+        }
 
         for (var i = 0; i < 8; i++)
         {

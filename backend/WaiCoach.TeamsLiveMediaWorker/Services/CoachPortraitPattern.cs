@@ -1,7 +1,13 @@
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Runtime.Versioning;
+
 namespace WaiCoach.TeamsLiveMediaWorker.Services;
 
 /// <summary>
-/// 640x360 NV12 coach portrait. Uses CoachPhotos/{style}.jpg when present, otherwise a face drawn in-process.
+/// 640x360 NV12 coach portrait drawn in-process, with an AI COACH label so the meeting can see it is not a person.
+/// A photo in CoachPhotos is used only when the pattern is constructed with usePhotos: true.
 /// The lips stay closed until the coach is speaking, then they open with the loudness of the sent audio.
 /// </summary>
 public sealed class CoachPortraitPattern
@@ -19,7 +25,7 @@ public sealed class CoachPortraitPattern
     private PortraitPalette _palette = PortraitPalette.ForGender(null);
     private CoachPhotoPortrait? _photo;
 
-    public CoachPortraitPattern(string? photoDirectory = null, bool usePhotos = true)
+    public CoachPortraitPattern(string? photoDirectory = null, bool usePhotos = false)
     {
         _photoDirectory = photoDirectory;
         _usePhotos = usePhotos;
@@ -109,6 +115,7 @@ public sealed class CoachPortraitPattern
         else
         {
             Render(frame, _palette, openness, blink: _frameIndex % 110 < 4);
+            StampAiBadge(frame);
         }
 
         _frameIndex++;
@@ -179,6 +186,118 @@ public sealed class CoachPortraitPattern
             FillEllipse(yPlane, uvPlane, 320, 236, 22, 6, palette.Lip);
         }
     }
+
+    private static readonly Lazy<AiBadge?> Badge = new(CreateAiBadge);
+
+    private static void StampAiBadge(Span<byte> frame)
+    {
+        if (Badge.Value is not { } badge)
+        {
+            return;
+        }
+
+        var ySize = Width * Height;
+        for (var y = 0; y < badge.Height; y++)
+        {
+            var dest = (badge.Y + y) * Width + badge.X;
+            var src = y * badge.Width;
+            badge.Pixels.AsSpan(src, badge.Width).CopyTo(frame.Slice(dest, badge.Width));
+        }
+
+        for (var y = 0; y < badge.Height; y += 2)
+        {
+            var dest = ySize + ((badge.Y + y) / 2) * Width + badge.X;
+            var src = badge.Width * badge.Height + (y / 2) * badge.Width;
+            badge.Pixels.AsSpan(src, badge.Width).CopyTo(frame.Slice(dest, badge.Width));
+        }
+    }
+
+    private static AiBadge? CreateAiBadge()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return null;
+        }
+
+        try
+        {
+            return CreateAiBadgeWindows();
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static AiBadge CreateAiBadgeWindows()
+    {
+        const int w = 168;
+        const int h = 40;
+        using var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            g.Clear(Color.FromArgb(21, 78, 196));
+            using var font = new Font("Segoe UI", 16, FontStyle.Bold, GraphicsUnit.Pixel);
+            using var brush = new SolidBrush(Color.White);
+            var size = g.MeasureString("AI COACH", font);
+            g.DrawString("AI COACH", font, brush, (w - size.Width) / 2, (h - size.Height) / 2);
+        }
+
+        var data = bmp.LockBits(new Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.ReadOnly, bmp.PixelFormat);
+        try
+        {
+            var stride = data.Stride;
+            var bgr = new byte[stride * h];
+            System.Runtime.InteropServices.Marshal.Copy(data.Scan0, bgr, 0, bgr.Length);
+            var nv12 = new byte[w * h * 3 / 2];
+            for (var y = 0; y < h; y++)
+            {
+                for (var x = 0; x < w; x++)
+                {
+                    var p = y * stride + x * 3;
+                    int b = bgr[p], gr = bgr[p + 1], r = bgr[p + 2];
+                    nv12[y * w + x] = (byte)Math.Clamp(16 + ((66 * r + 129 * gr + 25 * b + 128) >> 8), 0, 255);
+                }
+            }
+
+            var ySize = w * h;
+            for (var y = 0; y < h; y += 2)
+            {
+                for (var x = 0; x < w; x += 2)
+                {
+                    int r = 0, gr = 0, b = 0;
+                    for (var dy = 0; dy < 2; dy++)
+                    {
+                        for (var dx = 0; dx < 2; dx++)
+                        {
+                            var p = (y + dy) * stride + (x + dx) * 3;
+                            b += bgr[p];
+                            gr += bgr[p + 1];
+                            r += bgr[p + 2];
+                        }
+                    }
+
+                    r /= 4;
+                    gr /= 4;
+                    b /= 4;
+                    var uv = ySize + (y / 2) * w + x;
+                    nv12[uv] = (byte)Math.Clamp(128 + ((-38 * r - 74 * gr + 112 * b + 128) >> 8), 0, 255);
+                    nv12[uv + 1] = (byte)Math.Clamp(128 + ((112 * r - 94 * gr - 18 * b + 128) >> 8), 0, 255);
+                }
+            }
+
+            return new AiBadge(24, 16, w, h, nv12);
+        }
+        finally
+        {
+            bmp.UnlockBits(data);
+        }
+    }
+
+    private readonly record struct AiBadge(int X, int Y, int Width, int Height, byte[] Pixels);
 
     private static void FillVertical(Span<byte> yPlane, Span<byte> uvPlane, Yuv top, Yuv bottom)
     {
