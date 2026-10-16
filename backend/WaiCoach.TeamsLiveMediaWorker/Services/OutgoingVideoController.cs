@@ -14,8 +14,10 @@ public interface IOutgoingVideoSink
 public sealed class OutgoingVideoController
 {
     private readonly IH264Encoder _encoder;
-    private readonly ColorBarTestPattern _pattern = new();
+    private readonly CoachPortraitPattern _portrait = new();
     private readonly ILogger _logger;
+    private Func<bool>? _isSpeaking;
+    private Func<double>? _mouthLevel;
     private int _forceKeyFrame = 1;
     private int _sent;
     private int _skippedInactive;
@@ -27,13 +29,14 @@ public sealed class OutgoingVideoController
         _logger = logger;
     }
 
-    public string PortraitStyle => "color bars";
+    public string PortraitStyle => _portrait.Style;
 
-    public void SetSpeakingSource(Func<bool>? isSpeaking) => _ = isSpeaking;
+    public void SetSpeakingSource(Func<bool>? isSpeaking) => _isSpeaking = isSpeaking;
 
-    public void SetMouthLevelSource(Func<double>? mouthLevel) => _ = mouthLevel;
+    /// <summary>RMS (0..1) of the audio currently sent to Teams; takes precedence over the speaking flag.</summary>
+    public void SetMouthLevelSource(Func<double>? mouthLevel) => _mouthLevel = mouthLevel;
 
-    public void SetPortraitStyle(string? personaGender) => _ = personaGender;
+    public void SetPortraitStyle(string? personaGender) => _portrait.SetStyle(personaGender);
 
     public int SentCount => Volatile.Read(ref _sent);
 
@@ -41,7 +44,7 @@ public sealed class OutgoingVideoController
 
     public int EncodeFailures => Volatile.Read(ref _encodeFailures);
 
-    public int PatternFrameIndex => _pattern.FrameIndex;
+    public int PatternFrameIndex => _portrait.FrameIndex;
 
     public void RequestKeyframe()
     {
@@ -53,9 +56,11 @@ public sealed class OutgoingVideoController
     {
         try
         {
-            var nv12 = _pattern.NextNv12();
+            var nv12 = _mouthLevel is { } level
+                ? _portrait.NextNv12FromLevel(level())
+                : _portrait.NextNv12(_isSpeaking?.Invoke() == true);
             var forceKey = Interlocked.Exchange(ref _forceKeyFrame, 0) == 1
-                || _pattern.FrameIndex % OutgoingVideoSocketSettings.GopFrames == 1;
+                || _portrait.FrameIndex % OutgoingVideoSocketSettings.GopFrames == 1;
             return _encoder.EncodeNv12(nv12, forceKey);
         }
         catch (Exception ex)
@@ -101,12 +106,13 @@ public sealed class OutgoingVideoController
             if (total == 1 || total % 90 == 0)
             {
                 _logger.LogInformation(
-                    "Outgoing color bars sent. count={Count} keyframe={Keyframe} bytes={Bytes} width={Width} height={Height}",
+                    "Outgoing coach icon sent. count={Count} keyframe={Keyframe} bytes={Bytes} width={Width} height={Height} style={Style}",
                     total,
                     frame.IsKeyFrame,
                     frame.AnnexB.Length,
                     frame.Width,
-                    frame.Height);
+                    frame.Height,
+                    _portrait.Style);
             }
         }
 

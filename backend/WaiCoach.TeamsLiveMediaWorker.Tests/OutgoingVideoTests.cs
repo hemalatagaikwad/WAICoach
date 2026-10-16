@@ -77,7 +77,7 @@ public sealed class CoachPortraitPatternTests
         speaking = true;
         controller.ProduceAndSend(sink, 10_000, 1);
 
-        Assert.Equal("color bars", controller.PortraitStyle);
+        Assert.Equal("feminine", controller.PortraitStyle);
         Assert.False(silent.SequenceEqual(encoder.LastNv12!));
     }
 

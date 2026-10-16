@@ -55,7 +55,7 @@ public class ConversationAiService : IConversationAiService
         var systemPrompt = KnowledgePromptBuilder.AppendCompanyFacts(
             BuildConversationSystemPrompt(scenario, spokenTurn),
             knowledgeHits);
-        var messages = BuildChatMessages(systemPrompt, history);
+        var messages = BuildChatMessages(systemPrompt, history, spokenTurn);
 
         var payload = LlmRequestFactory.CreateChatPayload(
             _azureOpenAI,
@@ -119,7 +119,7 @@ public class ConversationAiService : IConversationAiService
         => IsGpt5(azure) ? 250 : 80;
 
     private static string? SpokenReasoningEffort(AzureOpenAIOptions azure)
-        => IsGpt5(azure) ? "low" : null;
+        => IsGpt5(azure) ? "minimal" : null;
 
     private static bool IsGpt5(AzureOpenAIOptions azure)
         => LlmRequestFactory.IsAzureConfigured(azure)
@@ -128,7 +128,7 @@ public class ConversationAiService : IConversationAiService
     private static string BuildConversationSystemPrompt(Scenario scenario, bool spokenTurn = false)
     {
         var lengthRule = spokenTurn
-            ? "Speak as if you are on a live phone call. Say one short sentence only, then stop. Ask at most one question. Do not list items."
+            ? "Speak as if you are on a live phone call. Say one short sentence only, then stop. Ask at most one new question. Do not repeat the learner's words. Do not repeat any word. Do not list items."
             : "Keep replies concise (2-5 sentences) and conversational.";
         var baseInstructions =
             $"""
@@ -211,21 +211,45 @@ public class ConversationAiService : IConversationAiService
         }
     }
 
+    /// <summary>
+    /// A long spoken answer makes GPT-5 slow and encourages it to echo the learner.
+    /// The full text stays in the database; only a short recent slice is sent for a live reply.
+    /// </summary>
+    internal static string TrimSpokenUtterance(string text)
+    {
+        const int max = 220;
+        var trimmed = text.Trim();
+        if (trimmed.Length <= max)
+        {
+            return trimmed;
+        }
+
+        return trimmed[..150].TrimEnd() + " ... " + trimmed[^50..].TrimStart();
+    }
+
     private static List<object> BuildChatMessages(
         string systemPrompt,
-        IReadOnlyList<ConversationMessage> history)
+        IReadOnlyList<ConversationMessage> history,
+        bool spokenTurn)
     {
         var messages = new List<object>
         {
             new { role = "system", content = systemPrompt }
         };
 
-        foreach (var message in history.OrderBy(m => m.CreatedAt))
+        IEnumerable<ConversationMessage> source = history.OrderBy(m => m.CreatedAt);
+        if (spokenTurn)
         {
+            source = source.TakeLast(4);
+        }
+
+        foreach (var message in source)
+        {
+            var isUser = message.SenderType.Equals("User", StringComparison.OrdinalIgnoreCase);
             messages.Add(new
             {
-                role = message.SenderType.Equals("User", StringComparison.OrdinalIgnoreCase) ? "user" : "assistant",
-                content = message.Message
+                role = isUser ? "user" : "assistant",
+                content = spokenTurn && isUser ? TrimSpokenUtterance(message.Message) : message.Message
             });
         }
 

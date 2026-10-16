@@ -63,7 +63,7 @@ builder.Services.AddHttpClient("LiveMediaWorkerProxy", client =>
 
 builder.Services.AddHttpClient<IConversationAiService, ConversationAiService>(client =>
 {
-    client.Timeout = TimeSpan.FromSeconds(60);
+    client.Timeout = TimeSpan.FromSeconds(90);
 });
 builder.Services.AddHttpClient<IFeedbackAiService, FeedbackAiService>(client =>
 {

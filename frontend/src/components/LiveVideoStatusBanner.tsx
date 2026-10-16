@@ -43,7 +43,7 @@ export function LiveVideoStatusBanner({ meetingId }: { meetingId: string | null 
 
   const camera = status.learnerCameraOn ? 'On' : 'Off'
   const coach = status.coachVideoSending
-    ? status.coachPortraitStyle
+    ? `${status.coachPortraitStyle} icon`
     : 'waiting for Teams video'
 
   return (

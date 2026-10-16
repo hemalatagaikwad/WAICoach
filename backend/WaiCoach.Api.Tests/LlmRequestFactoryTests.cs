@@ -45,10 +45,10 @@ public class LlmRequestFactoryTests
             new OpenRouterOptions(),
             messages: Array.Empty<object>(),
             maxTokensOverride: 250,
-            reasoningEffort: "low");
+            reasoningEffort: "minimal");
 
         var json = System.Text.Json.JsonSerializer.Serialize(payload);
-        Assert.Contains("\"reasoning_effort\":\"low\"", json.Replace(" ", string.Empty));
+        Assert.Contains("\"reasoning_effort\":\"minimal\"", json.Replace(" ", string.Empty));
         Assert.Contains("\"max_completion_tokens\":250", json.Replace(" ", string.Empty));
     }
 }
