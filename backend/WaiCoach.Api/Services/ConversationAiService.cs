@@ -61,7 +61,8 @@ public class ConversationAiService : IConversationAiService
             _azureOpenAI,
             _options,
             messages,
-            spokenTurn ? 120 : null);
+            spokenTurn ? SpokenMaxTokens(_azureOpenAI) : null,
+            spokenTurn ? SpokenReasoningEffort(_azureOpenAI) : null);
 
         try
         {
@@ -110,10 +111,24 @@ public class ConversationAiService : IConversationAiService
         }
     }
 
+    /// <summary>
+    /// GPT-5 spends completion budget on hidden reasoning. A live reply uses low effort and enough
+    /// room for that pass plus one spoken sentence. Other models stay on a small token cap.
+    /// </summary>
+    private static int SpokenMaxTokens(AzureOpenAIOptions azure)
+        => IsGpt5(azure) ? 250 : 80;
+
+    private static string? SpokenReasoningEffort(AzureOpenAIOptions azure)
+        => IsGpt5(azure) ? "low" : null;
+
+    private static bool IsGpt5(AzureOpenAIOptions azure)
+        => LlmRequestFactory.IsAzureConfigured(azure)
+            && azure.Model.Contains("gpt-5", StringComparison.OrdinalIgnoreCase);
+
     private static string BuildConversationSystemPrompt(Scenario scenario, bool spokenTurn = false)
     {
         var lengthRule = spokenTurn
-            ? "Speak as if you are on a live phone call. Keep spoken replies to 1-2 short sentences so they can be read aloud quickly. Ask at most one question. Do not list items."
+            ? "Speak as if you are on a live phone call. Say one short sentence only, then stop. Ask at most one question. Do not list items."
             : "Keep replies concise (2-5 sentences) and conversational.";
         var baseInstructions =
             $"""

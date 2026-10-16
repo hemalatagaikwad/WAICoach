@@ -32,13 +32,26 @@ internal static class LlmRequestFactory
         AzureOpenAIOptions azure,
         OpenRouterOptions openRouter,
         object messages,
-        int? maxTokensOverride = null)
+        int? maxTokensOverride = null,
+        string? reasoningEffort = null)
     {
         var model = Model(azure, openRouter);
         var maxTokens = maxTokensOverride ?? MaxTokens(azure, openRouter);
 
         if (IsAzureConfigured(azure))
         {
+            if (!string.IsNullOrWhiteSpace(reasoningEffort)
+                && model.Contains("gpt-5", StringComparison.OrdinalIgnoreCase))
+            {
+                return new
+                {
+                    model,
+                    max_completion_tokens = maxTokens,
+                    reasoning_effort = reasoningEffort,
+                    messages
+                };
+            }
+
             return new
             {
                 model,

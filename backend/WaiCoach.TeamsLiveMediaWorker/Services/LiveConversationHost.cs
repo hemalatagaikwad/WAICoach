@@ -19,6 +19,7 @@ public sealed class LiveConversationHost : ILiveConversation
     private Guid _sessionId;
     private Guid _boundMeetingId;
     private string? _customerVoiceName;
+    private bool _voiceLoaded;
 
     public LiveConversationHost(
         WaiCoachApiClient api,
@@ -41,6 +42,7 @@ public sealed class LiveConversationHost : ILiveConversation
         _boundMeetingId = meetingId;
         _sessionId = Guid.Empty;
         _customerVoiceName = null;
+        _voiceLoaded = false;
     }
 
     public async Task AttachExistingMeetingSessionAsync(
@@ -188,12 +190,13 @@ public sealed class LiveConversationHost : ILiveConversation
 
     private async Task LoadCustomerVoiceAsync(CancellationToken cancellationToken)
     {
-        if (_sessionId == Guid.Empty)
+        if (_sessionId == Guid.Empty || _voiceLoaded)
         {
             return;
         }
 
         var snapshot = await _api.GetSessionAsync(_sessionId, cancellationToken);
+        _voiceLoaded = true;
         var voice = snapshot?.Scenario?.CustomerVoiceName
             ?? snapshot?.Scenario?.VoiceName;
         if (!string.IsNullOrWhiteSpace(voice))

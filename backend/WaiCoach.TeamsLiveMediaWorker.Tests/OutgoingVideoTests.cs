@@ -77,7 +77,7 @@ public sealed class CoachPortraitPatternTests
         speaking = true;
         controller.ProduceAndSend(sink, 10_000, 1);
 
-        Assert.Equal("feminine", controller.PortraitStyle);
+        Assert.Equal("color bars", controller.PortraitStyle);
         Assert.False(silent.SequenceEqual(encoder.LastNv12!));
     }
 
@@ -85,7 +85,6 @@ public sealed class CoachPortraitPatternTests
     public void MouthFollowsAudioLevel_AndClosesInSilence()
     {
         var pattern = new CoachPortraitPattern();
-        Assert.Null(pattern.PhotoPath);
         pattern.SetStyle("female");
 
         var closed = pattern.NextNv12FromLevel(0);
@@ -132,48 +131,13 @@ public sealed class CoachPortraitPatternTests
 
         Assert.InRange(TeamsMediaService.PcmRms(pcm), 0.69, 0.72);
     }
-
-    [Fact]
-    public void PhotoPortrait_OpensJawOnlyWhenSpeaking()
-    {
-        var photo = CoachPhotoPortrait.ForStyle("feminine");
-        Assert.NotNull(photo);
-        Assert.True(photo!.HasMouth);
-        Assert.Same(photo, CoachPhotoPortrait.ForStyle("neutral"));
-
-        var frameSize = CoachPhotoPortrait.Width * CoachPhotoPortrait.Height * 3 / 2;
-        var silent = new byte[frameSize];
-        var half = new byte[frameSize];
-        var open = new byte[frameSize];
-        photo.Render(silent, 0, 0);
-        photo.Render(half, 0.5, 0);
-        photo.Render(open, 1, 0);
-        var blink = new byte[frameSize];
-        photo.Render(blink, 0, 1);
-
-        Assert.False(silent.SequenceEqual(open));
-        Assert.False(half.SequenceEqual(open));
-        Assert.False(silent.SequenceEqual(blink));
-        Assert.Equal(1, CoachPortraitPattern.BlinkAmount(1));
-        Assert.Equal(0, CoachPortraitPattern.BlinkAmount(20));
-
-        var previewDir = Environment.GetEnvironmentVariable("WAICOACH_PORTRAIT_PREVIEW");
-        if (!string.IsNullOrWhiteSpace(previewDir))
-        {
-            Directory.CreateDirectory(previewDir);
-            Nv12Preview.Save(silent, Path.Combine(previewDir, "portrait-silent.png"));
-            Nv12Preview.Save(half, Path.Combine(previewDir, "portrait-half.png"));
-            Nv12Preview.Save(open, Path.Combine(previewDir, "portrait-open.png"));
-            Nv12Preview.Save(blink, Path.Combine(previewDir, "portrait-blink.png"));
-        }
-    }
 }
 
 internal static class Nv12Preview
 {
     public static void Save(byte[] nv12, string path)
     {
-        const int w = CoachPhotoPortrait.Width, h = CoachPhotoPortrait.Height;
+        const int w = CoachPortraitPattern.Width, h = CoachPortraitPattern.Height;
         using var bmp = new System.Drawing.Bitmap(w, h);
         for (var y = 0; y < h; y++)
         {

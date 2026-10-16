@@ -31,4 +31,24 @@ public class LlmRequestFactoryTests
             "https://example.openai.azure.com/openai/deployments/my-deployment/chat/completions?api-version=2024-08-01-preview",
             url);
     }
+
+    [Fact]
+    public void AzureGpt5_SpokenReplyUsesLowReasoningEffort()
+    {
+        var payload = LlmRequestFactory.CreateChatPayload(
+            new AzureOpenAIOptions
+            {
+                ApiKey = "key",
+                Endpoint = "https://example.openai.azure.com/openai/v1",
+                Model = "gpt-5.4-mini"
+            },
+            new OpenRouterOptions(),
+            messages: Array.Empty<object>(),
+            maxTokensOverride: 250,
+            reasoningEffort: "low");
+
+        var json = System.Text.Json.JsonSerializer.Serialize(payload);
+        Assert.Contains("\"reasoning_effort\":\"low\"", json.Replace(" ", string.Empty));
+        Assert.Contains("\"max_completion_tokens\":250", json.Replace(" ", string.Empty));
+    }
 }

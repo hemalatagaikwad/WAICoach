@@ -7,7 +7,6 @@ namespace WaiCoach.TeamsLiveMediaWorker.Services;
 
 /// <summary>
 /// 640x360 NV12 coach portrait drawn in-process, with an AI COACH label so the meeting can see it is not a person.
-/// A photo in CoachPhotos is used only when the pattern is constructed with usePhotos: true.
 /// The lips stay closed until the coach is speaking, then they open with the loudness of the sent audio.
 /// </summary>
 public sealed class CoachPortraitPattern
@@ -18,48 +17,15 @@ public sealed class CoachPortraitPattern
     private const double SilenceRms = 0.006;
     private const double FullOpenRms = 0.035;
 
-    private readonly string? _photoDirectory;
-    private readonly bool _usePhotos;
     private int _frameIndex;
     private double _openness;
     private PortraitPalette _palette = PortraitPalette.ForGender(null);
-    private CoachPhotoPortrait? _photo;
-
-    public CoachPortraitPattern(string? photoDirectory = null, bool usePhotos = false)
-    {
-        _photoDirectory = photoDirectory;
-        _usePhotos = usePhotos;
-        _photo = LoadPhoto(_palette.Name);
-    }
 
     public int FrameIndex => _frameIndex;
 
     public string Style => _palette.Name;
 
-    public string? PhotoPath => _photo?.SourcePath;
-
-    public void SetStyle(string? personaGender)
-    {
-        _palette = PortraitPalette.ForGender(personaGender);
-        _photo = LoadPhoto(_palette.Name);
-    }
-
-    private CoachPhotoPortrait? LoadPhoto(string style)
-    {
-        if (!_usePhotos || !OperatingSystem.IsWindows())
-        {
-            return null;
-        }
-
-        try
-        {
-            return CoachPhotoPortrait.ForStyle(style, _photoDirectory);
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-    }
+    public void SetStyle(string? personaGender) => _palette = PortraitPalette.ForGender(personaGender);
 
     public static string StyleName(string? personaGender)
         => PortraitPalette.ForGender(personaGender).Name;
@@ -108,15 +74,8 @@ public sealed class CoachPortraitPattern
     private byte[] NextFrame(double openness)
     {
         var frame = new byte[Width * Height * 3 / 2];
-        if (_photo is { } photo && OperatingSystem.IsWindows())
-        {
-            photo.Render(frame, openness, BlinkAmount(_frameIndex));
-        }
-        else
-        {
-            Render(frame, _palette, openness, blink: _frameIndex % 110 < 4);
-            StampAiBadge(frame);
-        }
+        Render(frame, _palette, openness, blink: _frameIndex % 110 < 4);
+        StampAiBadge(frame);
 
         _frameIndex++;
         return frame;
