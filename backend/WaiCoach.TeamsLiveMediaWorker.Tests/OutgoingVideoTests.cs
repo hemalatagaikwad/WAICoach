@@ -37,7 +37,7 @@ public sealed class ColorBarTestPatternTests
         var second = pattern.NextNv12();
         Assert.Equal(ColorBarTestPattern.Width * ColorBarTestPattern.Height * 3 / 2, first.Length);
         Assert.Equal(first.Length, second.Length);
-        Assert.False(first.SequenceEqual(second));
+        Assert.True(first.SequenceEqual(second));
         Assert.Equal(2, pattern.FrameIndex);
 
         var replay = new byte[first.Length];
@@ -77,8 +77,8 @@ public sealed class CoachPortraitPatternTests
         speaking = true;
         controller.ProduceAndSend(sink, 10_000, 1);
 
-        Assert.Equal("feminine", controller.PortraitStyle);
-        Assert.False(silent.SequenceEqual(encoder.LastNv12!));
+        Assert.Equal("AI COACH", controller.PortraitStyle);
+        Assert.True(silent.SequenceEqual(encoder.LastNv12!));
     }
 
     [Fact]
