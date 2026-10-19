@@ -19,7 +19,8 @@ public sealed class LiveAudioPipeline
     private static readonly string[] EndPhrases =
     [
         "end meeting", "end the meeting", "that's all", "thats all",
-        "goodbye", "good bye", "finish", "complete the meeting", "hang up"
+        "goodbye", "good bye", "good by", "bye bye", "end the call", "end call",
+        "finish", "complete the meeting", "hang up"
     ];
 
     private readonly ISpeechSessionFactory _speechFactory;
@@ -241,10 +242,12 @@ public sealed class LiveAudioPipeline
                     if (audio.IsPlaying)
                     {
                         TryBargeIn(pcm, audio);
-                        continue;
+                    }
+                    else
+                    {
+                        bargeInVoicedFrames = 0;
                     }
 
-                    bargeInVoicedFrames = 0;
                     try
                     {
                         session.WritePcm(pcm);
@@ -587,7 +590,8 @@ public sealed class LiveAudioPipeline
         }
 
         var value = text.Trim().ToLowerInvariant();
-        return EndPhrases.Any(p => value.Contains(p, StringComparison.Ordinal));
+        return EndPhrases.Any(p => value.Contains(p, StringComparison.Ordinal))
+            || System.Text.RegularExpressions.Regex.IsMatch(value, @"\bbye\b");
     }
 
     internal static bool HasVoiceEnergy(byte[] pcm, double rmsThreshold = 1400)

@@ -22,7 +22,8 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
     private static readonly string[] EndPhrases =
     [
         "end meeting", "end the meeting", "that's all", "thats all",
-        "goodbye", "good bye", "finish", "complete the meeting", "hang up"
+        "goodbye", "good bye", "good by", "bye bye", "end the call", "end call",
+        "finish", "complete the meeting", "hang up"
     ];
 
     private readonly IServiceScopeFactory _scopeFactory;
@@ -1624,7 +1625,8 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
     private static bool IsEndPhrase(string text)
     {
         var value = text.Trim().ToLowerInvariant();
-        return EndPhrases.Any(p => value.Contains(p, StringComparison.Ordinal));
+        return EndPhrases.Any(p => value.Contains(p, StringComparison.Ordinal))
+            || Regex.IsMatch(value, @"\bbye\b");
     }
 
     private static string? FirstEmail(params string?[] values)

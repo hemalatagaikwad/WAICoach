@@ -128,7 +128,7 @@ public class ConversationAiService : IConversationAiService
     private static string BuildConversationSystemPrompt(Scenario scenario, bool spokenTurn = false)
     {
         var lengthRule = spokenTurn
-            ? "Speak as if you are on a live phone call. Say one short sentence only, then stop. Ask at most one new question. Do not repeat the learner's words. Do not repeat any word. Do not list items."
+            ? "Speak as if you are on a live phone call. Say one short sentence only, then stop. Ask at most one new question. Never ask a question you already asked. After the learner answers, move to a different question. Do not repeat the learner's words. Do not list items."
             : "Keep replies concise (2-5 sentences) and conversational.";
         var baseInstructions =
             $"""
@@ -240,7 +240,7 @@ public class ConversationAiService : IConversationAiService
         IEnumerable<ConversationMessage> source = history.OrderBy(m => m.CreatedAt);
         if (spokenTurn)
         {
-            source = source.TakeLast(4);
+            source = source.TakeLast(16);
         }
 
         foreach (var message in source)
