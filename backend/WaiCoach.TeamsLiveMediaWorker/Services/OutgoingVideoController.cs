@@ -8,13 +8,13 @@ public interface IOutgoingVideoSink
 }
 
 /// <summary>
-/// Encodes the AI Coach icon and only sends while the sink is Active.
+/// Generates the same color-bar video as main, encodes H.264, and only sends while the sink is Active.
 /// GOP: 30 frames (1s at 30fps). First frame and VideoKeyFrameNeeded force an IDR.
 /// </summary>
 public sealed class OutgoingVideoController
 {
     private readonly IH264Encoder _encoder;
-    private readonly CoachIconPattern _pattern = new();
+    private readonly ColorBarTestPattern _pattern = new();
     private readonly ILogger _logger;
     private int _forceKeyFrame = 1;
     private int _sent;
@@ -27,7 +27,7 @@ public sealed class OutgoingVideoController
         _logger = logger;
     }
 
-    public string PortraitStyle => _pattern.Style;
+    public string PortraitStyle => "color bars";
 
     public void SetSpeakingSource(Func<bool>? isSpeaking) => _ = isSpeaking;
 
@@ -102,7 +102,7 @@ public sealed class OutgoingVideoController
             if (total == 1 || total % 90 == 0)
             {
                 _logger.LogInformation(
-                    "Outgoing AI coach icon sent. count={Count} keyframe={Keyframe} bytes={Bytes} width={Width} height={Height}",
+                    "Outgoing test video sent. count={Count} keyframe={Keyframe} bytes={Bytes} width={Width} height={Height}",
                     total,
                     frame.IsKeyFrame,
                     frame.AnnexB.Length,

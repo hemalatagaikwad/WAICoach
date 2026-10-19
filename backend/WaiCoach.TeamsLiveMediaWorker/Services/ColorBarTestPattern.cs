@@ -1,7 +1,7 @@
 namespace WaiCoach.TeamsLiveMediaWorker.Services;
 
 /// <summary>
-/// Deterministic 640x360 NV12 color bars. This is the original Teams icon: no face and no moving line.
+/// Deterministic 640x360 NV12 color bars with a moving white marker.
 /// </summary>
 public sealed class ColorBarTestPattern
 {
@@ -43,7 +43,7 @@ public sealed class ColorBarTestPattern
             throw new ArgumentException("NV12 buffer is too small.", nameof(destination));
         }
 
-        _ = frameIndex;
+        var markerX = (frameIndex * 8) % Width;
         var yPlane = destination[..ySize];
         var uvPlane = destination[ySize..];
 
@@ -52,6 +52,11 @@ public sealed class ColorBarTestPattern
             for (var x = 0; x < Width; x++)
             {
                 var bar = Bars[x * Bars.Length / Width];
+                if (x >= markerX && x < markerX + 8)
+                {
+                    bar = (16, 128, 128);
+                }
+
                 yPlane[y * Width + x] = bar.Y;
                 if ((y & 1) == 0 && (x & 1) == 0)
                 {
