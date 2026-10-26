@@ -50,11 +50,6 @@ public class PracticeSessionService : IPracticeSessionService
         CancellationToken cancellationToken = default,
         bool spokenTurn = false)
     {
-        if (spokenTurn)
-        {
-            return;
-        }
-
         var hasMessages = session.Messages.Count > 0
             || await _db.ConversationMessages.AnyAsync(m => m.SessionId == session.Id, cancellationToken);
 
@@ -63,11 +58,14 @@ public class PracticeSessionService : IPracticeSessionService
             return;
         }
 
-        var openingMessage = await _conversationAiService.GenerateCustomerReplyAsync(
-            scenario,
-            Array.Empty<ConversationMessage>(),
-            cancellationToken,
-            spokenTurn);
+        // A live opening is local text. Waiting on the model here used to time out and cancel the Teams join.
+        var openingMessage = spokenTurn
+            ? SpokenOpening(scenario)
+            : await _conversationAiService.GenerateCustomerReplyAsync(
+                scenario,
+                Array.Empty<ConversationMessage>(),
+                cancellationToken,
+                spokenTurn);
 
         var aiMessage = new ConversationMessage
         {
@@ -80,6 +78,13 @@ public class PracticeSessionService : IPracticeSessionService
 
         _db.ConversationMessages.Add(aiMessage);
         session.Messages.Add(aiMessage);
+    }
+
+    internal static string SpokenOpening(Scenario scenario)
+    {
+        var name = string.IsNullOrWhiteSpace(scenario.PersonaName) ? "your coach" : scenario.PersonaName.Trim();
+        var role = string.IsNullOrWhiteSpace(scenario.PersonaRole) ? "interviewer" : scenario.PersonaRole.Trim();
+        return $"Hi, I'm {name}, the {role}. Please start with a short introduction about yourself.";
     }
 
     public async Task<FeedbackDto> CompleteWithFeedbackAsync(

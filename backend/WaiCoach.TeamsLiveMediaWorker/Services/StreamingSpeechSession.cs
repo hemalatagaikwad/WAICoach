@@ -39,7 +39,7 @@ public sealed class StreamingSpeechSession : ISpeechSession
 
         _recognizer.Recognizing += (_, e) =>
         {
-            if (IsPlaying || e.Result.Reason != ResultReason.RecognizingSpeech)
+            if (e.Result.Reason != ResultReason.RecognizingSpeech)
             {
                 return;
             }
@@ -53,11 +53,6 @@ public sealed class StreamingSpeechSession : ISpeechSession
 
         _recognizer.Recognized += (_, e) =>
         {
-            if (IsPlaying)
-            {
-                return;
-            }
-
             if (e.Result.Reason == ResultReason.NoMatch)
             {
                 _logger.LogDebug("STT silence / no-match.");

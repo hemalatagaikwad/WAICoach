@@ -306,6 +306,7 @@ public sealed class OutgoingVideoDoesNotStopAudioTests
     private sealed class NoopConversation : ILiveConversation
     {
         public Guid SessionId { get; } = Guid.NewGuid();
+        public string? CustomerVoiceName => null;
 
         public Task<ConversationTurnResult?> ReplyToTranscriptAsync(
             string transcript,
@@ -315,13 +316,17 @@ public sealed class OutgoingVideoDoesNotStopAudioTests
 
     private sealed class NoopTts : ITextToSpeechService
     {
-        public Task<byte[]?> SynthesizePcmAsync(string text, CancellationToken cancellationToken = default)
+        public Task<byte[]?> SynthesizePcmAsync(
+            string text,
+            CancellationToken cancellationToken = default,
+            string? voiceName = null)
             => Task.FromResult<byte[]?>(null);
 
         public Task SynthesizeStreamingAsync(
             string text,
             Action<byte[]> onPcmChunk,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            string? voiceName = null)
             => Task.CompletedTask;
 
         public string WriteWavFile(byte[] pcm, int sampleRate = 16000, string fileName = "phase6.wav")

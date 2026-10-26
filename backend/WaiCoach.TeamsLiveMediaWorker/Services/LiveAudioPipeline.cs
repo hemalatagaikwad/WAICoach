@@ -241,10 +241,12 @@ public sealed class LiveAudioPipeline
                     if (audio.IsPlaying)
                     {
                         TryBargeIn(pcm, audio);
-                        continue;
+                    }
+                    else
+                    {
+                        bargeInVoicedFrames = 0;
                     }
 
-                    bargeInVoicedFrames = 0;
                     try
                     {
                         session.WritePcm(pcm);
