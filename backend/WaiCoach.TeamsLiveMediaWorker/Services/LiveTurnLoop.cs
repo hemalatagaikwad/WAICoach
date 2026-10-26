@@ -25,6 +25,7 @@ public sealed class LiveTurnLoop
     private readonly ILogger<LiveTurnLoop> _logger;
     private readonly AzureSpeechOptions _speech;
     private readonly SemaphoreSlim _turnGate = new(1, 1);
+    private static readonly TimeSpan OpeningSettleDelay = TimeSpan.FromSeconds(3);
 
     public LiveTurnLoop(
         AudioProcessor audio,
@@ -112,6 +113,7 @@ public sealed class LiveTurnLoop
         var opening = await _conversation.GetOpeningLineAsync(cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(opening))
         {
+            _logger.LogWarning("Opening line was empty. The coach will stay quiet until the learner speaks.");
             return;
         }
 
@@ -119,10 +121,38 @@ public sealed class LiveTurnLoop
             .ConfigureAwait(false);
         if (pcm is not { Length: > 0 })
         {
+            _logger.LogWarning("Opening line TTS produced no audio. The coach will stay quiet until the learner speaks.");
             return;
         }
 
-        _logger.LogInformation("Speaking opening line on the live Teams audio socket ({Length} chars).", opening.Length);
+        try
+        {
+            await _teamsMedia.WaitUntilSendReadyAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Teams audio was not send-ready. Speaking the opening line anyway.");
+        }
+
+        if (!_teamsMedia.HasLiveSocket)
+        {
+            return;
+        }
+
+        _logger.LogInformation(
+            "Waiting {DelaySeconds}s so the meeting can hear the coach, then speaking the opening line ({Length} chars).",
+            OpeningSettleDelay.TotalSeconds,
+            opening.Length);
+        await Task.Delay(OpeningSettleDelay, cancellationToken).ConfigureAwait(false);
+        if (!_teamsMedia.HasLiveSocket)
+        {
+            return;
+        }
+
         await _teamsMedia.SendPcmAsync(pcm, _options.FrameDurationMilliseconds, cancellationToken)
             .ConfigureAwait(false);
     }

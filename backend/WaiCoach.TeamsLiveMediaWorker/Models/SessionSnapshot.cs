@@ -10,6 +10,8 @@ public sealed class SessionSnapshot
 
 public sealed class SessionScenarioSnapshot
 {
+    public string? PersonaName { get; set; }
+    public string? PersonaRole { get; set; }
     public string? PersonaGender { get; set; }
     public string? VoiceName { get; set; }
     public string? CustomerVoiceName { get; set; }

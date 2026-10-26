@@ -78,19 +78,50 @@ public sealed class LiveConversationHost : ILiveConversation
         return turn;
     }
 
-    public async Task<string?> GetOpeningLineAsync(CancellationToken cancellationToken = default)
+    public async Task<string> GetOpeningLineAsync(CancellationToken cancellationToken = default)
     {
         if (_sessionId == Guid.Empty)
         {
-            return null;
+            _logger.LogWarning("No practice session is attached yet. Speaking the default opening line.");
+            return SpokenGreeting(null, null);
         }
 
-        var snapshot = await _api.GetSessionAsync(_sessionId, cancellationToken);
-        var opening = snapshot?.Messages
-            .Where(m => string.Equals(m.SenderType, "AI", StringComparison.OrdinalIgnoreCase))
-            .Select(m => m.Message)
-            .LastOrDefault(text => !string.IsNullOrWhiteSpace(text));
-        return string.IsNullOrWhiteSpace(opening) ? null : opening.Trim();
+        try
+        {
+            var snapshot = await _api.GetSessionAsync(_sessionId, cancellationToken);
+            var opening = snapshot?.Messages
+                .Where(m => string.Equals(m.SenderType, "AI", StringComparison.OrdinalIgnoreCase))
+                .Select(m => m.Message)
+                .FirstOrDefault(text => !string.IsNullOrWhiteSpace(text));
+            if (!string.IsNullOrWhiteSpace(opening))
+            {
+                return opening.Trim();
+            }
+
+            _logger.LogInformation(
+                "Session {SessionId} has no AI opening line. Speaking the default greeting.",
+                _sessionId);
+            return SpokenGreeting(snapshot?.Scenario?.PersonaName, snapshot?.Scenario?.PersonaRole);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Could not load the opening line for session {SessionId}. Speaking the default greeting.",
+                _sessionId);
+            return SpokenGreeting(null, null);
+        }
+    }
+
+    internal static string SpokenGreeting(string? personaName, string? personaRole)
+    {
+        var name = string.IsNullOrWhiteSpace(personaName) ? "your coach" : personaName.Trim();
+        var role = string.IsNullOrWhiteSpace(personaRole) ? "interviewer" : personaRole.Trim();
+        return $"Hi, I'm {name}, the {role}. Please start with a short introduction about yourself.";
     }
 
     public async Task VerifyPersistedAsync(CancellationToken cancellationToken = default)

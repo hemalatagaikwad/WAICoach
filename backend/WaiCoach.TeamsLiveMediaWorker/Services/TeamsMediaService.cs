@@ -7,7 +7,7 @@ namespace WaiCoach.TeamsLiveMediaWorker.Services;
 public sealed class TeamsMediaService : ITeamsAudioTransport
 {
     private readonly ILogger<TeamsMediaService> _logger;
-    private readonly TaskCompletionSource _sendReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource _sendReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly IncomingVideoSubscriptionCoordinator _videoSubscriptions = new();
     private readonly object _videoGate = new();
     private IAudioSocket? _audioSocket;
@@ -81,6 +81,14 @@ public sealed class TeamsMediaService : ITeamsAudioTransport
             previous.AudioSendStatusChanged -= OnAudioSendStatusChanged;
         }
 
+        if (audioSocket is not null)
+        {
+            // A previous call may already have completed send-ready. Each socket waits for its own Active status.
+            Interlocked.Exchange(
+                ref _sendReady,
+                new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        }
+
         _audioSocket = audioSocket;
         if (_audioSocket is not null)
         {
@@ -115,7 +123,8 @@ public sealed class TeamsMediaService : ITeamsAudioTransport
             return Task.CompletedTask;
         }
 
-        return _sendReady.Task.WaitAsync(TimeSpan.FromSeconds(45), cancellationToken);
+        var ready = Volatile.Read(ref _sendReady);
+        return ready.Task.WaitAsync(TimeSpan.FromSeconds(45), cancellationToken);
     }
 
     public bool TrySendFrame(byte[] pcmFrame, long timestamp)
@@ -475,7 +484,7 @@ public sealed class TeamsMediaService : ITeamsAudioTransport
         _logger.LogInformation("Teams audio send status is {Status}.", e.MediaSendStatus);
         if (e.MediaSendStatus == MediaSendStatus.Active)
         {
-            _sendReady.TrySetResult();
+            Volatile.Read(ref _sendReady).TrySetResult();
         }
         else if (e.MediaSendStatus == MediaSendStatus.Inactive)
         {
