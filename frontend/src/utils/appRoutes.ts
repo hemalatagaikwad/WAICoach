@@ -110,7 +110,7 @@ export function openTeamsMeetingWindow(meeting: {
   joinUrl?: string | null
   hasTeamsMeeting?: boolean
 }): boolean {
-  const teamsUrl = resolveNativeTeamsJoinUrl(meeting) ?? resolveMeetingJoinUrl(meeting)
+ const teamsUrl = resolveNativeTeamsJoinUrl(meeting)
   if (!teamsUrl) {
     return false
   }

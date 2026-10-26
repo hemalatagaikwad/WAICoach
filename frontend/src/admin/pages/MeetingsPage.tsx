@@ -24,7 +24,7 @@ import {
 } from '@mui/material'
 import { useNavigate } from 'react-router-dom'
 import { getApiErrorMessage } from '../../api/client'
-import { copyText, isLiveWorkerJoin, joinLiveStatusMessage, meetingCanViewFeedback, openTeamsMeetingWindow, resolveMeetingJoinUrl } from '../../utils/appRoutes'
+import { copyText, joinLiveStatusMessage, meetingCanViewFeedback, openTeamsMeetingWindow, resolveMeetingJoinUrl } from '../../utils/appRoutes'
 import {
   createMeetingSchedule,
   getAdminParticipants,

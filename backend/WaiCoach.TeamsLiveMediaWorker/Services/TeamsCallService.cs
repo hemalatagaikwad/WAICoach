@@ -413,8 +413,8 @@ public sealed class TeamsCallService
             var graphLogger = new GraphLogger("WaiCoach.TeamsLiveMediaWorker");
             var builder = new CommunicationsClientBuilder("WaiCoach.TeamsLiveMediaWorker", _graph.ClientId, graphLogger);
             var auth = new GraphRequestAuthProvider(_graph, _jwtValidator, graphLogger);
-            const string serviceFqdn = "waicoach.resourceprojects.in";
-            var publicIp = IPAddress.Parse("20.219.33.93");
+            const string serviceFqdn = "waicoach.waiin.com";
+            var publicIp = IPAddress.Parse("115.160.212.238");
 
             var instance = new MediaPlatformInstanceSettings
             {

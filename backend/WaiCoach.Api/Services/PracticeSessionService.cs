@@ -50,6 +50,11 @@ public class PracticeSessionService : IPracticeSessionService
         CancellationToken cancellationToken = default,
         bool spokenTurn = false)
     {
+        if (spokenTurn)
+        {
+            return;
+        }
+
         var hasMessages = session.Messages.Count > 0
             || await _db.ConversationMessages.AnyAsync(m => m.SessionId == session.Id, cancellationToken);
 
