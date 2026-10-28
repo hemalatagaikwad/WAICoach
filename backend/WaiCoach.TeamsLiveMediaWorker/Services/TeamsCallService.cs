@@ -413,8 +413,13 @@ public sealed class TeamsCallService
             var graphLogger = new GraphLogger("WaiCoach.TeamsLiveMediaWorker");
             var builder = new CommunicationsClientBuilder("WaiCoach.TeamsLiveMediaWorker", _graph.ClientId, graphLogger);
             var auth = new GraphRequestAuthProvider(_graph, _jwtValidator, graphLogger);
-            const string serviceFqdn = "waicoach.waiin.com";
-            var publicIp = IPAddress.Parse("115.160.212.238");
+            var serviceFqdn = _media.ServiceFqdn?.Trim() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(serviceFqdn)
+                || !IPAddress.TryParse(_media.InstancePublicIpAddress, out var publicIp))
+            {
+                throw new InvalidOperationException(
+                    "TeamsMedia:ServiceFqdn and TeamsMedia:InstancePublicIpAddress are required before the media platform can start.");
+            }
 
             var instance = new MediaPlatformInstanceSettings
             {
