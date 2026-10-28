@@ -40,9 +40,14 @@ import { AdminPageHeader, EmptyState, LoadingBlock } from '../components/AdminPr
 import { useToast } from '../components/ToastProvider'
 import type { AdminScenario, MeetingSchedule, ParticipantListItem } from '../types'
 
+function toDateTimeLocalValue(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
 const initialForm = {
   title: '',
-  scheduledAt: new Date(Date.now() + 60 * 60 * 1000).toISOString().slice(0, 16),
+  scheduledAt: toDateTimeLocalValue(new Date(Date.now() + 60 * 60 * 1000)),
   scenarioId: '',
   userId: '',
   attendeeEmail: '',

@@ -137,6 +137,7 @@ public class MeetingSchedulesController : ControllerBase
                     meeting.ScheduledAt,
                     request.AttendeeEmail,
                     appJoinUrl,
+                    user.Name,
                     cancellationToken);
 
                 meeting.CalendarEventId = calendar.EventId;

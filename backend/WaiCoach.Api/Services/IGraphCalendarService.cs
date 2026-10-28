@@ -11,6 +11,7 @@ public interface IGraphCalendarService
         DateTime scheduledAt,
         string? attendeeEmail = null,
         string? appJoinUrl = null,
+        string? participantName = null,
         CancellationToken cancellationToken = default);
 
     Task<string> GetUserObjectIdByEmailAsync(string email, CancellationToken cancellationToken = default);

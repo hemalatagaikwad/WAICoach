@@ -16,7 +16,7 @@ public static class MeetingScheduleMapper
         {
             Id = schedule.Id,
             Title = schedule.Title,
-            ScheduledAt = schedule.ScheduledAt,
+            ScheduledAt = DateTime.SpecifyKind(schedule.ScheduledAt, DateTimeKind.Utc),
             ScenarioId = schedule.ScenarioId,
             ScenarioName = schedule.Scenario?.Name ?? string.Empty,
             UserId = schedule.UserId,
@@ -31,8 +31,10 @@ public static class MeetingScheduleMapper
             OnlineMeetingId = schedule.OnlineMeetingId,
             AcsCallConnectionId = schedule.AcsCallConnectionId,
             HasTeamsMeeting = TeamsMeetingUrls.IsNativeTeamsJoinUrl(schedule.JoinUrl),
-            CreatedAt = schedule.CreatedAt,
-            UpdatedAt = schedule.UpdatedAt,
+            CreatedAt = DateTime.SpecifyKind(schedule.CreatedAt, DateTimeKind.Utc),
+            UpdatedAt = schedule.UpdatedAt.HasValue
+                ? DateTime.SpecifyKind(schedule.UpdatedAt.Value, DateTimeKind.Utc)
+                : null,
         };
     }
 }

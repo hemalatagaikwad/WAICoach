@@ -31,6 +31,7 @@ public class GraphCalendarService : IGraphCalendarService
         DateTime scheduledAt,
         string? attendeeEmail = null,
         string? appJoinUrl = null,
+        string? participantName = null,
         CancellationToken cancellationToken = default)
     {
         var result = new CalendarEventResult();
@@ -50,7 +51,7 @@ public class GraphCalendarService : IGraphCalendarService
                 return result;
             }
 
-            var eventObject = BuildCalendarEvent(title, description, scheduledAt, attendeeEmail, appJoinUrl);
+            var eventObject = BuildCalendarEvent(title, description, scheduledAt, attendeeEmail, appJoinUrl, participantName);
 
             var content = new StringContent(
                 System.Text.Json.JsonSerializer.Serialize(eventObject),
@@ -344,7 +345,8 @@ public class GraphCalendarService : IGraphCalendarService
         string description,
         DateTime scheduledAt,
         string? attendeeEmail,
-        string? appJoinUrl)
+        string? appJoinUrl,
+        string? participantName)
     {
         var durationMinutes = Math.Clamp(_options.DefaultMeetingDurationMinutes, 1, 480);
         var attendees = new List<object>();
@@ -357,10 +359,15 @@ public class GraphCalendarService : IGraphCalendarService
             });
         }
 
+        var participant = string.IsNullOrWhiteSpace(participantName)
+            ? "The participant"
+            : participantName.Trim();
+        var safeParticipant = System.Net.WebUtility.HtmlEncode(participant);
+
         var bodyHtml =
             $"<p>{System.Net.WebUtility.HtmlEncode(description)}</p>" +
             "<p><b>Join the Microsoft Teams meeting</b> at the scheduled time. " +
-            "WAI Coach joins this same meeting as a participant.</p>" +
+            $"{safeParticipant} joins this same meeting as a participant.</p>" +
             "<p>Open the calendar Join link. If WAI Coach is waiting in the lobby, admit it.</p>";
 
         if (!string.IsNullOrWhiteSpace(appJoinUrl))
@@ -375,7 +382,7 @@ public class GraphCalendarService : IGraphCalendarService
         return new
         {
             subject = title,
-            bodyPreview = $"{description} Join the Teams meeting. WAI Coach will appear in the same meeting.",
+            bodyPreview = $"{description} Join the Teams meeting. {participant} joins as a participant.",
             body = new
             {
                 contentType = "HTML",
