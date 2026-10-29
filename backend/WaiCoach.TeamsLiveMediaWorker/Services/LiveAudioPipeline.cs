@@ -75,8 +75,10 @@ public sealed class LiveAudioPipeline
         var droppedIncoming = 0;
         var receivedFrames = 0;
         var playbackGeneration = 0;
-        var bargeInVoicedFrames = 0;
         var playingSinceUtc = DateTime.MinValue;
+        var bargeIn = new BargeInDetector(
+            _options.BargeInSustainedSpeechMilliseconds,
+            _options.BargeInMaximumSilentGapMilliseconds);
         CancellationTokenSource? ttsCts = null;
 
         void OnPcm(byte[] pcm)
@@ -244,7 +246,7 @@ public sealed class LiveAudioPipeline
                         continue;
                     }
 
-                    bargeInVoicedFrames = 0;
+                    bargeIn.Reset();
                     try
                     {
                         session.WritePcm(pcm);
@@ -395,7 +397,7 @@ public sealed class LiveAudioPipeline
             using var turnTts = CancellationTokenSource.CreateLinkedTokenSource(token);
             turnTts.CancelAfter(TimeSpan.FromSeconds(TtsTimeoutSeconds));
             ttsCts = turnTts;
-            bargeInVoicedFrames = 0;
+            bargeIn.Reset();
             playingSinceUtc = DateTime.UtcNow;
             audio.IsPlaying = true;
             try
@@ -463,24 +465,22 @@ public sealed class LiveAudioPipeline
 
         void TryBargeIn(byte[] pcm, ITeamsAudioTransport audio)
         {
-            if ((DateTime.UtcNow - playingSinceUtc).TotalMilliseconds < 250)
+            var now = DateTime.UtcNow;
+            if ((now - playingSinceUtc).TotalMilliseconds
+                < Math.Clamp(_options.BargeInInitialGraceMilliseconds, 0, 2000))
             {
                 return;
             }
 
-            if (!HasVoiceEnergy(pcm))
-            {
-                bargeInVoicedFrames = 0;
-                return;
-            }
-
-            bargeInVoicedFrames++;
-            if (bargeInVoicedFrames < 8)
+            var hasVoice = HasVoiceEnergy(
+                pcm,
+                Math.Clamp(_options.BargeInVoiceRmsThreshold, 200, 10000));
+            if (!bargeIn.AddFrame(hasVoice, now))
             {
                 return;
             }
 
-            bargeInVoicedFrames = 0;
+            bargeIn.Reset();
             Interlocked.Increment(ref playbackGeneration);
             audio.IsPlaying = false;
             try
@@ -491,7 +491,8 @@ public sealed class LiveAudioPipeline
             {
             }
 
-            _logger.LogInformation("Learner talked over the coach; stopping TTS so listening can continue.");
+            _logger.LogInformation(
+                "Sustained participant speech interrupted the coach; stopping TTS so listening can continue.");
         }
 
         async Task PumpOutgoingAsync(

@@ -171,7 +171,7 @@ public sealed class LiveAudioPipelineTests
     public async Task LearnerTalkingOverCoach_StopsPlayback()
     {
         var speech = new FakeSpeechSession();
-        var tts = new FakeTts { StreamDelay = TimeSpan.FromMilliseconds(800) };
+        var tts = new FakeTts { StreamDelay = TimeSpan.FromSeconds(2) };
         var transport = new FakeTeamsAudioTransport();
         var pipeline = CreatePipeline(speech, new FakeConversation(), tts);
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
@@ -182,12 +182,40 @@ public sealed class LiveAudioPipelineTests
         await WaitUntilAsync(() => transport.IsPlaying, cts.Token);
         await Task.Delay(300, cts.Token);
 
-        for (var i = 0; i < 12; i++)
+        for (var i = 0; i < 24; i++)
         {
             transport.RaisePcm(LoudPcmFrame());
+            await Task.Delay(20, cts.Token);
         }
 
         await WaitUntilAsync(() => !transport.IsPlaying, cts.Token);
+
+        cts.Cancel();
+        await running;
+    }
+
+    [Fact]
+    public async Task BriefOverlap_DoesNotStopPlayback()
+    {
+        var speech = new FakeSpeechSession();
+        var tts = new FakeTts { StreamDelay = TimeSpan.FromSeconds(2) };
+        var transport = new FakeTeamsAudioTransport();
+        var pipeline = CreatePipeline(speech, new FakeConversation(), tts);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var running = pipeline.RunAsync(transport, cts.Token);
+
+        await WaitUntilAsync(() => speech.Started, cts.Token);
+        speech.RaiseFinal("Can we start the kickoff now?");
+        await WaitUntilAsync(() => transport.IsPlaying, cts.Token);
+        await Task.Delay(300, cts.Token);
+
+        for (var i = 0; i < 10; i++)
+        {
+            transport.RaisePcm(LoudPcmFrame());
+            await Task.Delay(20, cts.Token);
+        }
+
+        Assert.True(transport.IsPlaying);
 
         cts.Cancel();
         await running;
@@ -216,7 +244,11 @@ public sealed class LiveAudioPipelineTests
             Options.Create(new TeamsMediaOptions
             {
                 FrameDurationMilliseconds = 20,
-                RequestTimeoutSeconds = 30
+                RequestTimeoutSeconds = 30,
+                BargeInVoiceRmsThreshold = 1800,
+                BargeInInitialGraceMilliseconds = 300,
+                BargeInSustainedSpeechMilliseconds = 450,
+                BargeInMaximumSilentGapMilliseconds = 80
             }),
             NullLogger<LiveAudioPipeline>.Instance,
             hangUp);
@@ -287,6 +319,7 @@ public sealed class LiveAudioPipelineTests
         private int _concurrent;
 
         public Guid SessionId { get; } = Guid.NewGuid();
+        public string CustomerVoiceName => "en-US-JennyNeural";
         public int Calls => Volatile.Read(ref _calls);
         public int MaxConcurrent { get; private set; }
         public TimeSpan Delay { get; set; }
@@ -330,7 +363,10 @@ public sealed class LiveAudioPipelineTests
         public byte[] Audio { get; set; } = new byte[PcmFrameAssembler.Pcm16KMono20MsBytes];
         public TimeSpan StreamDelay { get; set; }
 
-        public Task<byte[]?> SynthesizePcmAsync(string text, CancellationToken cancellationToken = default)
+        public Task<byte[]?> SynthesizePcmAsync(
+            string text,
+            CancellationToken cancellationToken = default,
+            string? voiceName = null)
         {
             Calls++;
             LastText = text;
@@ -340,7 +376,8 @@ public sealed class LiveAudioPipelineTests
         public async Task SynthesizeStreamingAsync(
             string text,
             Action<byte[]> onPcmChunk,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            string? voiceName = null)
         {
             Calls++;
             LastText = text;

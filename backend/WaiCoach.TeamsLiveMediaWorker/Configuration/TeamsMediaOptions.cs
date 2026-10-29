@@ -18,6 +18,18 @@ public class TeamsMediaOptions
 
     public int FrameDurationMilliseconds { get; set; } = 20;
 
+    /// <summary>RMS energy that qualifies an incoming frame as speech during coach playback.</summary>
+    public double BargeInVoiceRmsThreshold { get; set; } = 1800;
+
+    /// <summary>Do not treat media immediately after TTS starts as an interruption.</summary>
+    public int BargeInInitialGraceMilliseconds { get; set; } = 300;
+
+    /// <summary>Required sustained voiced audio before stopping the coach's playback.</summary>
+    public int BargeInSustainedSpeechMilliseconds { get; set; } = 450;
+
+    /// <summary>Maximum quiet gap allowed within a sustained participant interruption.</summary>
+    public int BargeInMaximumSilentGapMilliseconds { get; set; } = 80;
+
     /// <summary>Reuse this practice session. Empty = create one from TestScenarioId or the first scenario.</summary>
     public Guid TestSessionId { get; set; }
 

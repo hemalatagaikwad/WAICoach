@@ -155,15 +155,13 @@ public class AzureSpeechService : ISpeechService
             text,
             SpeechSynthesisOutputFormat.Riff16Khz16BitMonoPcm,
             cancellationToken,
-            voiceName,
-            fasterSpokenRate: true);
+            voiceName);
 
     private async Task<byte[]> SynthesizeAsync(
         string text,
         SpeechSynthesisOutputFormat format,
         CancellationToken cancellationToken,
-        string? voiceName = null,
-        bool fasterSpokenRate = false)
+        string? voiceName = null)
     {
         EnsureConfigured();
 
@@ -182,7 +180,7 @@ public class AzureSpeechService : ISpeechService
             cancellationToken.ThrowIfCancellationRequested();
             var spoken = text.Trim();
             var effectiveVoice = ResolveVoiceName(voiceName);
-            using var result = await SpeakAsync(synthesizer, spoken, effectiveVoice, fasterSpokenRate).ConfigureAwait(false);
+            using var result = await SpeakAsync(synthesizer, spoken, effectiveVoice).ConfigureAwait(false);
 
             switch (result.Reason)
             {
@@ -228,16 +226,14 @@ public class AzureSpeechService : ISpeechService
     private async Task<SpeechSynthesisResult> SpeakAsync(
         SpeechSynthesizer synthesizer,
         string spoken,
-        string voiceName,
-        bool fasterSpokenRate)
+        string voiceName)
     {
-        if (!fasterSpokenRate)
-        {
-            return await synthesizer.SpeakTextAsync(spoken).ConfigureAwait(false);
-        }
-
         var ssml = await synthesizer
-            .SpeakSsmlAsync(BuildFasterSpeechSsml(spoken, voiceName, _options.Language))
+            .SpeakSsmlAsync(BuildSpeechSsml(
+                spoken,
+                voiceName,
+                _options.Language,
+                _options.SpeechSynthesisRate))
             .ConfigureAwait(false);
 
         if (ssml.Reason == ResultReason.SynthesizingAudioCompleted && ssml.AudioData is { Length: > 0 })
@@ -245,7 +241,7 @@ public class AzureSpeechService : ISpeechService
             return ssml;
         }
 
-        _logger.LogWarning("Faster SSML TTS failed ({Reason}); falling back to plain text.", ssml.Reason);
+        _logger.LogWarning("SSML TTS failed ({Reason}); falling back to plain text.", ssml.Reason);
         ssml.Dispose();
         return await synthesizer.SpeakTextAsync(spoken).ConfigureAwait(false);
     }
@@ -267,14 +263,15 @@ public class AzureSpeechService : ISpeechService
         return TimeSpan.FromSeconds(Math.Min(audioSeconds + 8, 90));
     }
 
-    internal static string BuildFasterSpeechSsml(string text, string voiceName, string language)
+    internal static string BuildSpeechSsml(string text, string voiceName, string language, string? rate)
     {
         var lang = string.IsNullOrWhiteSpace(language) ? "en-US" : language;
         var voice = string.IsNullOrWhiteSpace(voiceName) ? "en-US-JennyNeural" : voiceName;
+        var speakingRate = string.IsNullOrWhiteSpace(rate) ? "-10%" : rate.Trim();
         return
             $"<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" xml:lang=\"{XmlEscape(lang)}\">" +
             $"<voice name=\"{XmlEscape(voice)}\">" +
-            $"<prosody rate=\"+20%\">{XmlEscape(text)}</prosody>" +
+            $"<prosody rate=\"{XmlEscape(speakingRate)}\">{XmlEscape(text)}</prosody>" +
             "</voice></speak>";
     }
 
@@ -337,7 +334,11 @@ public class AzureSpeechService : ISpeechService
 
     private SpeechConfig CreateSpeechConfig()
     {
-        return SpeechConfig.FromSubscription(_options.SubscriptionKey, _options.Region);
+        var config = SpeechConfig.FromSubscription(_options.SubscriptionKey, _options.Region);
+        config.SetProperty(
+            PropertyId.Speech_SegmentationSilenceTimeoutMs,
+            Math.Clamp(_options.SegmentationSilenceTimeoutMs, 100, 5000).ToString());
+        return config;
     }
 
     /// <summary>

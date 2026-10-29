@@ -18,12 +18,24 @@ public class AzureSpeechServiceTests
     }
 
     [Fact]
-    public void BuildFasterSpeechSsml_EscapesTextAndSetsRate()
+    public void BuildSpeechSsml_EscapesTextAndUsesConfiguredRate()
     {
-        var ssml = AzureSpeechService.BuildFasterSpeechSsml("Hello <world> & co", "en-US-JennyNeural", "en-US");
+        var ssml = AzureSpeechService.BuildSpeechSsml(
+            "Hello <world> & co",
+            "en-US-JennyNeural",
+            "en-US",
+            "-10%");
 
-        Assert.Contains("rate=\"+20%\"", ssml);
+        Assert.Contains("rate=\"-10%\"", ssml);
         Assert.Contains("Hello &lt;world&gt; &amp; co", ssml);
         Assert.Contains("en-US-JennyNeural", ssml);
+    }
+
+    [Fact]
+    public void BuildSpeechSsml_UsesSlowerRateByDefault()
+    {
+        var ssml = AzureSpeechService.BuildSpeechSsml("Hello", "en-US-JennyNeural", "en-US", null);
+
+        Assert.Contains("rate=\"-10%\"", ssml);
     }
 }

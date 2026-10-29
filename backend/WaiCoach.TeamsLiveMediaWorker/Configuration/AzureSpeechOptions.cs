@@ -13,8 +13,15 @@ public class AzureSpeechOptions
     public string VoiceName { get; set; } = "en-US-JennyNeural";
 
     /// <summary>
-    /// Silence after the learner pauses before a live utterance is finalized.
-    /// Lower is a faster reply. Azure allows 100–5000 ms.
+    /// SSML speech rate used by every worker TTS path. -10% is deliberately
+    /// conversational rather than the former accelerated +20%.
     /// </summary>
-    public int SegmentationSilenceTimeoutMs { get; set; } = 400;
+    public string SpeechSynthesisRate { get; set; } = "-10%";
+
+    /// <summary>
+    /// Silence after the learner pauses before a live utterance is finalized.
+    /// 900 ms preserves normal mid-sentence pauses without adding excessive turn latency.
+    /// Azure allows 100–5000 ms.
+    /// </summary>
+    public int SegmentationSilenceTimeoutMs { get; set; } = 900;
 }

@@ -87,7 +87,11 @@ public sealed class TextToSpeechService : ITextToSpeechService
         using var synthesizer = new SpeechSynthesizer(config, null);
         cancellationToken.ThrowIfCancellationRequested();
         using var result = await synthesizer.SpeakSsmlAsync(
-            BuildFasterSpeechSsml(text.Trim(), config.SpeechSynthesisVoiceName, _speech.Language)).ConfigureAwait(false);
+            BuildSpeechSsml(
+                text.Trim(),
+                config.SpeechSynthesisVoiceName,
+                _speech.Language,
+                _speech.SpeechSynthesisRate)).ConfigureAwait(false);
         if (result.Reason != ResultReason.SynthesizingAudioCompleted || result.AudioData is not { Length: > 0 })
         {
             using var fallback = await synthesizer.SpeakTextAsync(text.Trim()).ConfigureAwait(false);
@@ -140,7 +144,11 @@ public sealed class TextToSpeechService : ITextToSpeechService
         });
 
         using var result = await synthesizer.SpeakSsmlAsync(
-            BuildFasterSpeechSsml(text, config.SpeechSynthesisVoiceName, _speech.Language)).ConfigureAwait(false);
+            BuildSpeechSsml(
+                text,
+                config.SpeechSynthesisVoiceName,
+                _speech.Language,
+                _speech.SpeechSynthesisRate)).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         if (result.Reason == ResultReason.Canceled)
         {
@@ -198,14 +206,19 @@ public sealed class TextToSpeechService : ITextToSpeechService
         _logger.LogWarning("TTS failed. Reason={Reason}", result.Reason);
     }
 
-    internal static string BuildFasterSpeechSsml(string text, string? voiceName, string? language)
+    internal static string BuildSpeechSsml(
+        string text,
+        string? voiceName,
+        string? language,
+        string? rate)
     {
         var lang = string.IsNullOrWhiteSpace(language) ? "en-US" : language;
         var voice = string.IsNullOrWhiteSpace(voiceName) ? "en-US-JennyNeural" : voiceName;
+        var speakingRate = string.IsNullOrWhiteSpace(rate) ? "-10%" : rate.Trim();
         return
             $"<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" xml:lang=\"{XmlEscape(lang)}\">" +
             $"<voice name=\"{XmlEscape(voice)}\">" +
-            $"<prosody rate=\"+20%\">{XmlEscape(text)}</prosody>" +
+            $"<prosody rate=\"{XmlEscape(speakingRate)}\">{XmlEscape(text)}</prosody>" +
             "</voice></speak>";
     }
 
