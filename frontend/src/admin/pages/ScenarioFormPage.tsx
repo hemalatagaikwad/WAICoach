@@ -5,6 +5,7 @@ import {
   Button,
   Chip,
   FormControl,
+  FormHelperText,
   InputLabel,
   MenuItem,
   Paper,
@@ -263,8 +264,8 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
         title={title}
         subtitle={
           mode === 'view'
-            ? 'Read-only scenario details from GET /api/admin/scenarios/{id}.'
-            : 'Fields map to the admin scenario create/update API.'
+            ? 'What each field means for the learner and the AI customer.'
+            : 'Role is the learner’s job. Persona role is the customer the AI plays. Active scenarios can be enrolled and scheduled.'
         }
         actions={
           <Stack direction="row" spacing={1}>
@@ -289,6 +290,7 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
               fullWidth
               value={form.name}
               disabled={readOnly}
+              helperText="The title the learner sees on the practice card."
               onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
             />
             <FormControl fullWidth required disabled={readOnly}>
@@ -308,6 +310,9 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
                   <MenuItem value="Project Manager">Project Manager</MenuItem>
                 )}
               </Select>
+              <FormHelperText>
+                The learner’s job, such as Project Manager. This is not the customer the AI plays.
+              </FormHelperText>
             </FormControl>
           </Stack>
 
@@ -319,6 +324,7 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
             minRows={2}
             value={form.objective}
             disabled={readOnly}
+            helperText="What the learner should achieve. The AI knows this goal but is told not to coach."
             onChange={(e) => setForm((f) => ({ ...f, objective: e.target.value }))}
           />
 
@@ -344,6 +350,9 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
                   </MenuItem>
                 ))}
               </Select>
+              <FormHelperText>
+                Green is patient. Yellow is reasonably demanding. Red is skeptical and presses for details.
+              </FormHelperText>
             </FormControl>
             <TextField
               label="Duration (minutes)"
@@ -351,6 +360,7 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
               fullWidth
               value={form.durationMinutes ?? ''}
               disabled={readOnly}
+              helperText="Expected practice length. It does not end the session automatically."
               onChange={(e) =>
                 setForm((f) => ({
                   ...f,
@@ -369,10 +379,16 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
                 <MenuItem value="Active">Active</MenuItem>
                 <MenuItem value="Inactive">Inactive</MenuItem>
               </Select>
+              <FormHelperText>
+                Active can be enrolled and chosen for a new meeting. Inactive is hidden from those lists.
+              </FormHelperText>
             </FormControl>
           </Stack>
 
           <Typography variant="subtitle1">Customer persona</Typography>
+          <Typography variant="body2" color="text.secondary">
+            This is who the AI becomes. Choosing a persona master fills the customer fields. It does not change Role.
+          </Typography>
           {!readOnly && (
             <FormControl fullWidth>
               <InputLabel id="persona-master">Apply persona master</InputLabel>
@@ -416,6 +432,7 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
               fullWidth
               value={form.personaName}
               disabled={readOnly}
+              helperText="The customer’s name, shown during practice."
               onChange={(e) => setForm((f) => ({ ...f, personaName: e.target.value }))}
             />
             <TextField
@@ -424,6 +441,7 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
               fullWidth
               value={form.personaRole}
               disabled={readOnly}
+              helperText="The customer’s job, such as VP of Technology. The AI stays in this role."
               onChange={(e) => setForm((f) => ({ ...f, personaRole: e.target.value }))}
             />
           </Stack>
@@ -435,6 +453,7 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
             minRows={2}
             value={form.personaDescription}
             disabled={readOnly}
+            helperText="Personality and background. The AI uses this as the customer’s character."
             onChange={(e) => setForm((f) => ({ ...f, personaDescription: e.target.value }))}
           />
           <TextField
@@ -442,6 +461,7 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
             fullWidth
             value={form.communicationStyle}
             disabled={readOnly}
+            helperText="Saved for reference. Put how the customer should speak in the system prompt."
             onChange={(e) => setForm((f) => ({ ...f, communicationStyle: e.target.value }))}
           />
 
@@ -467,6 +487,7 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
                   </MenuItem>
                 ))}
               </Select>
+              <FormHelperText>Chooses the default voice. You can still pick a different voice.</FormHelperText>
             </FormControl>
             <FormControl fullWidth required disabled={readOnly}>
               <InputLabel id="scenario-voice">Azure voice</InputLabel>
@@ -482,6 +503,7 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
                   </MenuItem>
                 ))}
               </Select>
+              <FormHelperText>The voice the learner hears. This choice is used before the gender default.</FormHelperText>
             </FormControl>
           </Stack>
           {readOnly && (
@@ -499,12 +521,17 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
             value={form.systemPrompt}
             disabled={readOnly}
             onChange={(e) => setForm((f) => ({ ...f, systemPrompt: e.target.value }))}
-            helperText="Used by the AI customer during practice sessions."
+            helperText="Situation, objections, and what the customer already knows. This is added to the AI’s instructions."
           />
 
           <Box>
             <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
-              <Typography variant="subtitle1">Golden Rules</Typography>
+              <Box>
+                <Typography variant="subtitle1">Golden Rules</Typography>
+                <Typography variant="body2" color="text.secondary">
+                  Shown to the learner and used to score feedback. The customer is told not to explain these rules. A rubric replaces this list.
+                </Typography>
+              </Box>
               {!readOnly && (
                 <Button size="small" onClick={addRule}>
                   Add rule
@@ -573,8 +600,7 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
 
           {!readOnly && (
             <Alert severity="info">
-              Difficulty must be Green, Yellow, or Red. Golden Rules are saved with the scenario and
-              used in feedback scoring.
+              Fill Role with the learner’s job and Persona role with the customer’s job. Use Active when the scenario should be available for enrollment and new meetings.
             </Alert>
           )}
 
