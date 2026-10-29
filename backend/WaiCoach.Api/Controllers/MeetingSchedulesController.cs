@@ -105,6 +105,11 @@ public class MeetingSchedulesController : ControllerBase
             return NotFound(new { message = "Scenario not found." });
         }
 
+        if (!string.Equals(scenario.Status, "Active", StringComparison.OrdinalIgnoreCase))
+        {
+            return BadRequest(new { message = "Only an active scenario can be selected for a meeting." });
+        }
+
         var user = await _db.Users.SingleOrDefaultAsync(x => x.Id == request.UserId, cancellationToken);
         if (user is null)
         {
@@ -168,6 +173,117 @@ public class MeetingSchedulesController : ControllerBase
 
         var loaded = await LoadMeetingAsync(meeting.Id, cancellationToken);
         return CreatedAtAction(nameof(GetById), new { id = meeting.Id }, ToDto(loaded!));
+    }
+
+    /// <summary>
+    /// Changes the date and time of a scheduled meeting and the linked Teams calendar event.
+    /// The meeting id, join URL, and online meeting stay the same.
+    /// </summary>
+    [HttpPut("{id:guid}")]
+    public async Task<ActionResult<MeetingScheduleDto>> Reschedule(
+        Guid id,
+        [FromBody] RescheduleMeetingRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!ModelState.IsValid)
+        {
+            return ValidationProblem(ModelState);
+        }
+
+        var meeting = await _db.MeetingSchedules
+            .Include(x => x.Scenario)
+            .Include(x => x.User)
+            .Include(x => x.PracticeSession)
+                .ThenInclude(s => s!.Feedback)
+            .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
+
+        if (meeting is null)
+        {
+            return NotFound(new { message = "Meeting not found." });
+        }
+
+        var scheduledAt = GraphCalendarClock.AsUtc(request.ScheduledAt);
+        var blockReason = MeetingRescheduleRules.BlockReason(meeting, scheduledAt, DateTime.UtcNow);
+        if (blockReason is not null)
+        {
+            return BadRequest(new { message = blockReason });
+        }
+
+        if (GraphCalendarClock.SameMinute(meeting.ScheduledAt, scheduledAt))
+        {
+            return Ok(ToDto(meeting));
+        }
+
+        if (!string.IsNullOrWhiteSpace(meeting.CalendarEventId)
+            && string.IsNullOrWhiteSpace(meeting.User?.Email))
+        {
+            return BadRequest(new
+            {
+                message = "This meeting has a Teams calendar event, but the participant has no email, so the time cannot be changed."
+            });
+        }
+
+        var previousScheduledAt = meeting.ScheduledAt;
+        var calendarUpdated = false;
+        if (!string.IsNullOrWhiteSpace(meeting.User?.Email))
+        {
+            var calendar = await _calendarService.UpdateCalendarEventTimeAsync(
+                meeting.User.Email,
+                meeting.CalendarEventId,
+                scheduledAt,
+                cancellationToken);
+            if (!calendar.Succeeded)
+            {
+                return StatusCode(StatusCodes.Status502BadGateway, new
+                {
+                    message = calendar.ErrorMessage
+                        ?? "The Teams calendar event could not be updated, so the meeting time was not changed."
+                });
+            }
+
+            calendarUpdated = !calendar.Skipped;
+        }
+
+        meeting.ScheduledAt = scheduledAt;
+        meeting.UpdatedAt = DateTime.UtcNow;
+
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to save the new time for meeting {MeetingId}", meeting.Id);
+            var calendarRestored = true;
+            if (calendarUpdated && !string.IsNullOrWhiteSpace(meeting.User?.Email))
+            {
+                var restored = await _calendarService.UpdateCalendarEventTimeAsync(
+                    meeting.User.Email,
+                    meeting.CalendarEventId,
+                    previousScheduledAt,
+                    cancellationToken);
+                calendarRestored = restored.Succeeded;
+                if (!calendarRestored)
+                {
+                    _logger.LogError(
+                        "Calendar event {EventId} stayed at the new time after the database save failed for meeting {MeetingId}.",
+                        meeting.CalendarEventId,
+                        meeting.Id);
+                }
+            }
+
+            return StatusCode(StatusCodes.Status500InternalServerError, new
+            {
+                message = !calendarUpdated
+                    ? "The meeting time could not be saved."
+                    : calendarRestored
+                        ? "The meeting time could not be saved. The Teams calendar event was restored to the previous time."
+                        : "The meeting time could not be saved. Check the Teams calendar because it may still show the new time."
+            });
+        }
+
+        var loaded = await LoadMeetingAsync(meeting.Id, cancellationToken);
+        return Ok(ToDto(loaded!));
     }
 
     [HttpGet("{id:guid}")]

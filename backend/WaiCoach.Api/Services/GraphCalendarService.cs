@@ -101,6 +101,90 @@ public class GraphCalendarService : IGraphCalendarService
         }
     }
 
+    public async Task<CalendarTimeUpdateResult> UpdateCalendarEventTimeAsync(
+        string userEmail,
+        string? eventId,
+        DateTime scheduledAt,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(eventId))
+        {
+            _logger.LogWarning(
+                "Meeting for {UserEmail} has no calendar event id, so only the database time can change.",
+                userEmail);
+            return CalendarTimeUpdateResult.NotLinked();
+        }
+
+        if (!_options.Enabled)
+        {
+            return CalendarTimeUpdateResult.Failed(
+                "Microsoft Graph is turned off, so the Teams calendar event cannot be updated and the meeting time was not changed.");
+        }
+
+        try
+        {
+            var token = await GetAccessTokenAsync(cancellationToken);
+            if (string.IsNullOrEmpty(token))
+            {
+                return CalendarTimeUpdateResult.Failed(
+                    "Could not reach Microsoft Graph to update the Teams calendar event.");
+            }
+
+            var durationMinutes = Math.Clamp(_options.DefaultMeetingDurationMinutes, 1, 480);
+            var start = GraphCalendarClock.AsUtc(scheduledAt);
+            var payload = new
+            {
+                start = new
+                {
+                    dateTime = GraphCalendarClock.FormatUtc(start),
+                    timeZone = "UTC"
+                },
+                end = new
+                {
+                    dateTime = GraphCalendarClock.FormatUtc(start.AddMinutes(durationMinutes)),
+                    timeZone = "UTC"
+                }
+            };
+
+            var request = new HttpRequestMessage(
+                HttpMethod.Patch,
+                $"https://graph.microsoft.com/v1.0/users/{Uri.EscapeDataString(userEmail)}/events/{Uri.EscapeDataString(eventId)}")
+            {
+                Content = new StringContent(
+                    JsonSerializer.Serialize(payload),
+                    System.Text.Encoding.UTF8,
+                    "application/json")
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+            var response = await _httpClient.SendAsync(request, cancellationToken);
+            var responseContent = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogError(
+                    "Failed to update calendar event {EventId}. Status: {StatusCode}, Error: {Error}",
+                    eventId,
+                    response.StatusCode,
+                    responseContent);
+                return CalendarTimeUpdateResult.Failed(
+                    "The meeting time was not changed because Microsoft Graph could not update the Teams calendar event.");
+            }
+
+            _logger.LogInformation(
+                "Updated Teams calendar event {EventId} for {UserEmail} to {Start}.",
+                eventId,
+                userEmail,
+                GraphCalendarClock.FormatUtc(start));
+            return CalendarTimeUpdateResult.Updated();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error updating calendar event {EventId} for {UserEmail}", eventId, userEmail);
+            return CalendarTimeUpdateResult.Failed(
+                "The meeting time was not changed because the Teams calendar update failed.");
+        }
+    }
+
     public async Task<string> GetUserObjectIdByEmailAsync(
         string email,
         CancellationToken cancellationToken = default)
@@ -394,12 +478,12 @@ public class GraphCalendarService : IGraphCalendarService
             },
             start = new
             {
-                dateTime = scheduledAt.ToString("o"),
+                dateTime = GraphCalendarClock.FormatUtc(scheduledAt),
                 timeZone = "UTC"
             },
             end = new
             {
-                dateTime = scheduledAt.AddMinutes(durationMinutes).ToString("o"),
+                dateTime = GraphCalendarClock.FormatUtc(scheduledAt.AddMinutes(durationMinutes)),
                 timeZone = "UTC"
             },
             attendees,

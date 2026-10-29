@@ -254,6 +254,19 @@ export async function createMeetingSchedule(body: ScheduleMeetingRequest): Promi
   return data
 }
 
+export async function getMeetingSchedule(id: string): Promise<MeetingSchedule> {
+  const { data } = await apiClient.get<MeetingSchedule>(`/api/meetings/${id}`)
+  return data
+}
+
+export async function updateMeetingSchedule(
+  id: string,
+  scheduledAt: string,
+): Promise<MeetingSchedule> {
+  const { data } = await apiClient.put<MeetingSchedule>(`/api/meetings/${id}`, { scheduledAt })
+  return data
+}
+
 export async function startMeetingSchedule(id: string): Promise<MeetingSchedule> {
   const { data } = await apiClient.post<MeetingSchedule>(`/api/meetings/${id}/start`)
   return data

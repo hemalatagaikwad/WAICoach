@@ -14,6 +14,15 @@ public interface IGraphCalendarService
         string? participantName = null,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Moves an existing Outlook/Teams calendar event. Does not create a new event or change the join URL.
+    /// </summary>
+    Task<CalendarTimeUpdateResult> UpdateCalendarEventTimeAsync(
+        string userEmail,
+        string? eventId,
+        DateTime scheduledAt,
+        CancellationToken cancellationToken = default);
+
     Task<string> GetUserObjectIdByEmailAsync(string email, CancellationToken cancellationToken = default);
 
     Task<TeamsMeetingJoinInfo> GetOnlineMeetingJoinInfoAsync(

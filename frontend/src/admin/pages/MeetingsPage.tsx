@@ -29,7 +29,9 @@ import {
   createMeetingSchedule,
   getAdminParticipants,
   getAdminScenarios,
+  getMeetingSchedule,
   getMeetingSchedules,
+  updateMeetingSchedule,
   startMeetingSchedule,
   completeMeetingSchedule,
   connectMeetingAi,
@@ -43,6 +45,10 @@ import type { AdminScenario, MeetingSchedule, ParticipantListItem } from '../typ
 function toDateTimeLocalValue(date: Date): string {
   const pad = (value: number) => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function canEditMeeting(meeting: MeetingSchedule): boolean {
+  return meeting.status === 'Scheduled' && !meeting.sessionId && !meeting.acsCallConnectionId
 }
 
 const initialForm = {
@@ -65,6 +71,10 @@ export default function MeetingsPage() {
   const [saving, setSaving] = useState(false)
   const [form, setForm] = useState(initialForm)
   const [shareMeeting, setShareMeeting] = useState<MeetingSchedule | null>(null)
+  const [editMeeting, setEditMeeting] = useState<MeetingSchedule | null>(null)
+  const [editScheduledAt, setEditScheduledAt] = useState('')
+  const [editError, setEditError] = useState<string | null>(null)
+  const [editLoading, setEditLoading] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -73,7 +83,7 @@ export default function MeetingsPage() {
       const [meetings, participantsResult, scenariosResult] = await Promise.all([
         getMeetingSchedules(),
         getAdminParticipants({ page: 1, pageSize: 200 }),
-        getAdminScenarios(),
+        getAdminScenarios({ status: 'Active' }),
       ])
       setItems(meetings)
       setParticipants(participantsResult.items)
@@ -119,6 +129,69 @@ export default function MeetingsPage() {
       await load()
     } catch (err) {
       showToast(getApiErrorMessage(err, 'Unable to schedule meeting.'), 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function openEdit(row: MeetingSchedule) {
+    setEditError(null)
+    setEditMeeting(row)
+    setEditScheduledAt(toDateTimeLocalValue(new Date(row.scheduledAt)))
+    setEditLoading(true)
+    try {
+      const current = await getMeetingSchedule(row.id)
+      setEditMeeting(current)
+      setEditScheduledAt(toDateTimeLocalValue(new Date(current.scheduledAt)))
+      if (!canEditMeeting(current)) {
+        setEditError('This meeting can no longer be edited.')
+      }
+    } catch (err) {
+      setEditError(getApiErrorMessage(err, 'Unable to load this meeting.'))
+    } finally {
+      setEditLoading(false)
+    }
+  }
+
+  function closeEdit() {
+    if (saving) return
+    setEditMeeting(null)
+    setEditError(null)
+  }
+
+  async function handleUpdateTime() {
+    if (!editMeeting) return
+    if (!editScheduledAt) {
+      setEditError('Date and time are required.')
+      return
+    }
+
+    const scheduledAt = new Date(editScheduledAt)
+    if (Number.isNaN(scheduledAt.getTime())) {
+      setEditError('Enter a valid date and time.')
+      return
+    }
+    if (scheduledAt.getTime() <= Date.now()) {
+      setEditError('Choose a future date and time.')
+      return
+    }
+
+    setSaving(true)
+    setEditError(null)
+    try {
+      const updated = await updateMeetingSchedule(editMeeting.id, scheduledAt.toISOString())
+      showToast(
+        updated.calendarEventId
+          ? 'Meeting time updated. The Teams meeting link is unchanged.'
+          : 'Meeting time updated. This meeting has no Teams calendar event to change.',
+        'success',
+      )
+      setEditMeeting(null)
+      await load()
+    } catch (err) {
+      const message = getApiErrorMessage(err, 'Unable to update the meeting time.')
+      setEditError(message)
+      showToast(message, 'error')
     } finally {
       setSaving(false)
     }
@@ -261,6 +334,11 @@ export default function MeetingsPage() {
                     </TableCell>
                     <TableCell>
                       <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
+                        {canEditMeeting(row) && (
+                          <Button size="small" onClick={() => void openEdit(row)}>
+                            Edit
+                          </Button>
+                        )}
                         {row.status !== 'Completed' && (
                           <Button size="small" onClick={() => void handleConnectAi(row.id)}>
                             Add AI to meeting
@@ -357,7 +435,7 @@ export default function MeetingsPage() {
                 disabled={scenarios.length === 0}
               >
                 {scenarios.length === 0 ? (
-                  <MenuItem value="">No scenarios available</MenuItem>
+                  <MenuItem value="">No active scenarios available</MenuItem>
                 ) : (
                   scenarios.map((s) => (
                     <MenuItem key={s.id} value={s.id}>
@@ -382,6 +460,44 @@ export default function MeetingsPage() {
           </Button>
           <Button variant="contained" onClick={() => void handleCreate()} disabled={saving}>
             {saving ? 'Saving…' : 'Save meeting'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={!!editMeeting} onClose={closeEdit} fullWidth maxWidth="sm">
+        <DialogTitle>Edit meeting time</DialogTitle>
+        <DialogContent>
+          <Stack spacing={2} sx={{ mt: 1 }}>
+            {editError ? <Alert severity="error">{editError}</Alert> : null}
+            <TextField label="Title" value={editMeeting?.title ?? ''} InputProps={{ readOnly: true }} />
+            <TextField label="Participant" value={editMeeting?.userName ?? ''} InputProps={{ readOnly: true }} />
+            <TextField label="Scenario" value={editMeeting?.scenarioName ?? ''} InputProps={{ readOnly: true }} />
+            <TextField
+              label="Attendee email"
+              value={editMeeting?.attendeeEmail ?? ''}
+              InputProps={{ readOnly: true }}
+            />
+            <TextField
+              label="Scheduled date and time"
+              type="datetime-local"
+              value={editScheduledAt}
+              onChange={(e) => setEditScheduledAt(e.target.value)}
+              InputLabelProps={{ shrink: true }}
+              disabled={editLoading || !editMeeting || !canEditMeeting(editMeeting)}
+              helperText="The Teams meeting link stays the same. Only the date and time change."
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={closeEdit} disabled={saving}>
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            onClick={() => void handleUpdateTime()}
+            disabled={saving || editLoading || !editMeeting || !canEditMeeting(editMeeting)}
+          >
+            {saving ? 'Saving…' : 'Save time'}
           </Button>
         </DialogActions>
       </Dialog>
