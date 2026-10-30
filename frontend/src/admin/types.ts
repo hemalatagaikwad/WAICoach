@@ -232,6 +232,7 @@ export interface MeetingSchedule {
   userId: string
   userName: string
   attendeeEmail?: string | null
+  agenda?: string | null
   status: string
   sessionId?: string | null
   hasFeedback?: boolean
@@ -251,4 +252,5 @@ export interface ScheduleMeetingRequest {
   scenarioId: string
   userId: string
   attendeeEmail?: string | null
+  agenda?: string | null
 }

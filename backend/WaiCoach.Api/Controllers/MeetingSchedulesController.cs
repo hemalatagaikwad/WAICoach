@@ -20,6 +20,7 @@ public class MeetingSchedulesController : ControllerBase
     private readonly IPostMeetingFeedbackNotifier _feedbackNotifier;
     private readonly ILiveMediaWorkerNotifier _liveWorker;
     private readonly AppOptions _appOptions;
+    private readonly MicrosoftGraphOptions _graphOptions;
     private readonly ILogger<MeetingSchedulesController> _logger;
 
     public MeetingSchedulesController(
@@ -30,6 +31,7 @@ public class MeetingSchedulesController : ControllerBase
         IPostMeetingFeedbackNotifier feedbackNotifier,
         ILiveMediaWorkerNotifier liveWorker,
         IOptions<AppOptions> appOptions,
+        IOptions<MicrosoftGraphOptions> graphOptions,
         ILogger<MeetingSchedulesController> logger)
     {
         _db = db;
@@ -39,6 +41,7 @@ public class MeetingSchedulesController : ControllerBase
         _feedbackNotifier = feedbackNotifier;
         _liveWorker = liveWorker;
         _appOptions = appOptions.Value;
+        _graphOptions = graphOptions.Value;
         _logger = logger;
     }
 
@@ -125,24 +128,29 @@ public class MeetingSchedulesController : ControllerBase
             ScenarioId = request.ScenarioId,
             UserId = request.UserId,
             AttendeeEmail = request.AttendeeEmail?.Trim(),
+            Agenda = NormalizeAgenda(request.Agenda),
             Status = "Scheduled",
-            CreatedAt = DateTime.UtcNow
+            CreatedAt = DateTime.UtcNow,
+            OrganizerEmail = FirstNonEmpty(_graphOptions.MeetingOrganizerUserEmail, user.Email)
         };
 
-        if (!string.IsNullOrEmpty(user.Email))
+        if (!string.IsNullOrEmpty(meeting.OrganizerEmail))
         {
             try
             {
                 var eventDescription = $"Coaching session for scenario: {scenario.Name}";
                 var appJoinUrl = _appOptions.BuildMeetingJoinUrl(meeting.Id);
                 var calendar = await _calendarService.CreateCalendarEventAsync(
-                    user.Email,
+                    meeting.OrganizerEmail,
                     meeting.Title,
                     eventDescription,
                     meeting.ScheduledAt,
                     request.AttendeeEmail,
                     appJoinUrl,
                     user.Name,
+                    scenario.DurationMinutes,
+                    user.Email,
+                    meeting.Agenda,
                     cancellationToken);
 
                 meeting.CalendarEventId = calendar.EventId;
@@ -214,23 +222,25 @@ public class MeetingSchedulesController : ControllerBase
             return Ok(ToDto(meeting));
         }
 
+        var calendarOwner = meeting.CalendarOwnerEmail();
         if (!string.IsNullOrWhiteSpace(meeting.CalendarEventId)
-            && string.IsNullOrWhiteSpace(meeting.User?.Email))
+            && string.IsNullOrWhiteSpace(calendarOwner))
         {
             return BadRequest(new
             {
-                message = "This meeting has a Teams calendar event, but the participant has no email, so the time cannot be changed."
+                message = "This meeting has a Teams calendar event, but no organizer mailbox is stored, so the time cannot be changed."
             });
         }
 
         var previousScheduledAt = meeting.ScheduledAt;
         var calendarUpdated = false;
-        if (!string.IsNullOrWhiteSpace(meeting.User?.Email))
+        if (!string.IsNullOrWhiteSpace(calendarOwner))
         {
             var calendar = await _calendarService.UpdateCalendarEventTimeAsync(
-                meeting.User.Email,
+                calendarOwner,
                 meeting.CalendarEventId,
                 scheduledAt,
+                meeting.Scenario?.DurationMinutes,
                 cancellationToken);
             if (!calendar.Succeeded)
             {
@@ -255,12 +265,13 @@ public class MeetingSchedulesController : ControllerBase
         {
             _logger.LogError(ex, "Failed to save the new time for meeting {MeetingId}", meeting.Id);
             var calendarRestored = true;
-            if (calendarUpdated && !string.IsNullOrWhiteSpace(meeting.User?.Email))
+            if (calendarUpdated && !string.IsNullOrWhiteSpace(calendarOwner))
             {
                 var restored = await _calendarService.UpdateCalendarEventTimeAsync(
-                    meeting.User.Email,
+                    calendarOwner,
                     meeting.CalendarEventId,
                     previousScheduledAt,
+                    meeting.Scenario?.DurationMinutes,
                     cancellationToken);
                 calendarRestored = restored.Succeeded;
                 if (!calendarRestored)
@@ -635,7 +646,8 @@ public class MeetingSchedulesController : ControllerBase
                     existing,
                     meeting.Scenario,
                     cancellationToken,
-                    spokenTurn: true);
+                    spokenTurn: true,
+                    agenda: meeting.Agenda);
             }
 
             meeting.Status = "InProgress";
@@ -647,7 +659,8 @@ public class MeetingSchedulesController : ControllerBase
             meeting.UserId,
             meeting.Scenario,
             cancellationToken,
-            spokenTurn: true);
+            spokenTurn: true,
+            agenda: meeting.Agenda);
 
         meeting.SessionId = session.Id;
         meeting.Status = "InProgress";
@@ -670,5 +683,19 @@ public class MeetingSchedulesController : ControllerBase
             .Include(x => x.PracticeSession)
                 .ThenInclude(s => s!.Feedback)
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
+    }
+
+    private static string? FirstNonEmpty(params string?[] values)
+        => values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim();
+
+    private static string? NormalizeAgenda(string? agenda)
+    {
+        if (string.IsNullOrWhiteSpace(agenda))
+        {
+            return null;
+        }
+
+        var trimmed = agenda.Trim();
+        return trimmed.Length == 0 ? null : trimmed;
     }
 }

@@ -214,6 +214,10 @@ namespace WaiCoach.Api.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<string>("Agenda")
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)");
+
                     b.Property<string>("AttendeeEmail")
                         .HasMaxLength(256)
                         .HasColumnType("nvarchar(256)");
@@ -232,6 +236,10 @@ namespace WaiCoach.Api.Migrations
                     b.Property<string>("OnlineMeetingId")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("OrganizerEmail")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
 
                     b.Property<Guid>("ScenarioId")
                         .HasColumnType("uniqueidentifier");

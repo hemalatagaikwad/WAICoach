@@ -168,8 +168,7 @@ public sealed class PostMeetingFeedbackNotifier : IPostMeetingFeedbackNotifier
             if (result.Delivered)
             {
                 _logger.LogInformation(
-                    "Posted {Content} to Teams meeting chat for session {SessionId}",
-                    context.PostTranscriptToMeetingChat ? "feedback and transcript" : "feedback",
+                    "Posted feedback and session transcript to Teams meeting chat for session {SessionId}",
                     context.Feedback.SessionId);
                 return;
             }

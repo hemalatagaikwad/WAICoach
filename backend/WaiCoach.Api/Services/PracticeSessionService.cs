@@ -28,7 +28,8 @@ public class PracticeSessionService : IPracticeSessionService
         Guid userId,
         Scenario scenario,
         CancellationToken cancellationToken = default,
-        bool spokenTurn = false)
+        bool spokenTurn = false,
+        string? agenda = null)
     {
         var session = new PracticeSession
         {
@@ -40,7 +41,7 @@ public class PracticeSessionService : IPracticeSessionService
         };
 
         _db.PracticeSessions.Add(session);
-        await EnsureOpeningMessageAsync(session, scenario, cancellationToken, spokenTurn);
+        await EnsureOpeningMessageAsync(session, scenario, cancellationToken, spokenTurn, agenda);
         return session;
     }
 
@@ -48,7 +49,8 @@ public class PracticeSessionService : IPracticeSessionService
         PracticeSession session,
         Scenario scenario,
         CancellationToken cancellationToken = default,
-        bool spokenTurn = false)
+        bool spokenTurn = false,
+        string? agenda = null)
     {
         if (spokenTurn)
         {
@@ -67,7 +69,8 @@ public class PracticeSessionService : IPracticeSessionService
             scenario,
             Array.Empty<ConversationMessage>(),
             cancellationToken,
-            spokenTurn);
+            spokenTurn,
+            agenda);
 
         var aiMessage = new ConversationMessage
         {
@@ -159,7 +162,8 @@ public class PracticeSessionService : IPracticeSessionService
         PracticeSession session,
         string userText,
         CancellationToken cancellationToken = default,
-        bool spokenTurn = false)
+        bool spokenTurn = false,
+        string? agenda = null)
     {
         var trimmed = userText.Trim();
         if (string.IsNullOrWhiteSpace(trimmed))
@@ -186,7 +190,8 @@ public class PracticeSessionService : IPracticeSessionService
             scenario,
             session.Messages.OrderBy(m => m.CreatedAt).ToList(),
             cancellationToken,
-            spokenTurn);
+            spokenTurn,
+            agenda);
 
         var aiMessage = new ConversationMessage
         {

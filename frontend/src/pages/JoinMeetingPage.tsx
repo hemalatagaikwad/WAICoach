@@ -261,6 +261,16 @@ export default function JoinMeetingPage() {
           <Typography color="text.secondary">
             Assigned to: {meeting.userName}
           </Typography>
+          {meeting.agenda ? (
+            <Box>
+              <Typography variant="subtitle2" sx={{ mt: 1 }}>
+                Agenda
+              </Typography>
+              <Typography color="text.secondary" sx={{ whiteSpace: 'pre-line' }}>
+                {meeting.agenda}
+              </Typography>
+            </Box>
+          ) : null}
         </Stack>
       </Paper>
 

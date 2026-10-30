@@ -122,10 +122,10 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
                 "This meeting has no Microsoft Teams join link. Schedule a new meeting after Graph calendar is enabled.");
         }
 
-        var organizerEmail = FirstEmail(meeting.User?.Email, meeting.AttendeeEmail);
+        var organizerEmail = FirstEmail(meeting.CalendarOwnerEmail(), meeting.AttendeeEmail);
         if (string.IsNullOrWhiteSpace(organizerEmail))
         {
-            throw new InvalidOperationException("The meeting participant needs a Microsoft 365 email.");
+            throw new InvalidOperationException("The meeting needs an organizer mailbox.");
         }
 
         var joinInfo = await graph.GetOnlineMeetingJoinInfoAsync(
@@ -196,7 +196,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             return;
         }
 
-        var organizerEmail = FirstEmail(meeting.User?.Email, meeting.AttendeeEmail);
+        var organizerEmail = FirstEmail(meeting.CalendarOwnerEmail(), meeting.AttendeeEmail);
         if (!string.IsNullOrWhiteSpace(organizerEmail)
             && TeamsMeetingUrls.IsNativeTeamsJoinUrl(meeting.JoinUrl))
         {
@@ -817,7 +817,11 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
                 return;
             }
 
-            var (_, ai) = await sessions.ReplyToUserAsync(meeting.PracticeSession, text, spokenTurn: true);
+            var (_, ai) = await sessions.ReplyToUserAsync(
+                meeting.PracticeSession,
+                text,
+                spokenTurn: true,
+                agenda: meeting.Agenda);
             var voice = meeting.Scenario is null
                 ? _speechOptions.VoiceName
                 : _voiceResolver.Resolve(meeting.Scenario, meeting.Scenario.Persona);
@@ -1343,7 +1347,11 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             }
 
             var llmStarted = System.Diagnostics.Stopwatch.StartNew();
-            var (_, ai) = await sessions.ReplyToUserAsync(meeting.PracticeSession, text, spokenTurn: true);
+            var (_, ai) = await sessions.ReplyToUserAsync(
+                meeting.PracticeSession,
+                text,
+                spokenTurn: true,
+                agenda: meeting.Agenda);
             _logger.LogInformation(
                 "Spoken LLM for meeting {MeetingId} took {ElapsedMs}ms ({Chars} chars)",
                 meetingId,
@@ -1547,7 +1555,8 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             meeting.UserId,
             meeting.Scenario,
             cancellationToken,
-            spokenTurn: true);
+            spokenTurn: true,
+            agenda: meeting.Agenda);
         meeting.SessionId = session.Id;
         meeting.Status = "InProgress";
         meeting.UpdatedAt = DateTime.UtcNow;

@@ -22,6 +22,7 @@ public static class MeetingScheduleMapper
             UserId = schedule.UserId,
             UserName = schedule.User?.Name ?? string.Empty,
             AttendeeEmail = schedule.AttendeeEmail,
+            Agenda = schedule.Agenda,
             Status = sessionCompleted ? "Completed" : schedule.Status,
             SessionId = schedule.SessionId,
             HasFeedback = hasFeedback,

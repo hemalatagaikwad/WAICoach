@@ -32,6 +32,9 @@ public class GraphCalendarService : IGraphCalendarService
         string? attendeeEmail = null,
         string? appJoinUrl = null,
         string? participantName = null,
+        int? durationMinutes = null,
+        string? participantEmail = null,
+        string? agenda = null,
         CancellationToken cancellationToken = default)
     {
         var result = new CalendarEventResult();
@@ -51,7 +54,17 @@ public class GraphCalendarService : IGraphCalendarService
                 return result;
             }
 
-            var eventObject = BuildCalendarEvent(title, description, scheduledAt, attendeeEmail, appJoinUrl, participantName);
+            var eventObject = BuildCalendarEvent(
+                title,
+                description,
+                scheduledAt,
+                attendeeEmail,
+                appJoinUrl,
+                participantName,
+                durationMinutes,
+                userEmail,
+                participantEmail,
+                agenda);
 
             var content = new StringContent(
                 System.Text.Json.JsonSerializer.Serialize(eventObject),
@@ -87,9 +100,10 @@ public class GraphCalendarService : IGraphCalendarService
             await EnrichOnlineMeetingAsync(userEmail, result, cancellationToken);
 
             _logger.LogInformation(
-                "Created Teams online meeting {EventId} for user {UserEmail} (joinUrl present: {HasJoin})",
+                "Created Teams online meeting {EventId} for user {UserEmail} lasting {DurationMinutes} minutes (joinUrl present: {HasJoin})",
                 result.EventId,
                 userEmail,
+                ResolveDurationMinutes(durationMinutes),
                 !string.IsNullOrEmpty(result.JoinUrl));
 
             return result;
@@ -105,6 +119,7 @@ public class GraphCalendarService : IGraphCalendarService
         string userEmail,
         string? eventId,
         DateTime scheduledAt,
+        int? durationMinutes = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(eventId))
@@ -130,7 +145,7 @@ public class GraphCalendarService : IGraphCalendarService
                     "Could not reach Microsoft Graph to update the Teams calendar event.");
             }
 
-            var durationMinutes = Math.Clamp(_options.DefaultMeetingDurationMinutes, 1, 480);
+            var resolvedDurationMinutes = ResolveDurationMinutes(durationMinutes);
             var start = GraphCalendarClock.AsUtc(scheduledAt);
             var payload = new
             {
@@ -141,7 +156,7 @@ public class GraphCalendarService : IGraphCalendarService
                 },
                 end = new
                 {
-                    dateTime = GraphCalendarClock.FormatUtc(start.AddMinutes(durationMinutes)),
+                    dateTime = GraphCalendarClock.FormatUtc(start.AddMinutes(resolvedDurationMinutes)),
                     timeZone = "UTC"
                 }
             };
@@ -171,10 +186,11 @@ public class GraphCalendarService : IGraphCalendarService
             }
 
             _logger.LogInformation(
-                "Updated Teams calendar event {EventId} for {UserEmail} to {Start}.",
+                "Updated Teams calendar event {EventId} for {UserEmail} to {Start} for {DurationMinutes} minutes.",
                 eventId,
                 userEmail,
-                GraphCalendarClock.FormatUtc(start));
+                GraphCalendarClock.FormatUtc(start),
+                resolvedDurationMinutes);
             return CalendarTimeUpdateResult.Updated();
         }
         catch (Exception ex)
@@ -424,34 +440,108 @@ public class GraphCalendarService : IGraphCalendarService
         }
     }
 
+    private static void AddRequiredAttendee(
+        List<object> attendees,
+        HashSet<string> invited,
+        string? email,
+        string organizerEmail)
+    {
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            return;
+        }
+
+        var trimmed = email.Trim();
+        if (string.Equals(trimmed, organizerEmail.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (!invited.Add(trimmed))
+        {
+            return;
+        }
+
+        attendees.Add(new
+        {
+            emailAddress = new { address = trimmed },
+            type = "required"
+        });
+    }
+
+    /// <summary>
+    /// Renders the meeting agenda as safe, HTML-encoded markup for the calendar event body so
+    /// participants can see it before the meeting. Multi-line agendas become a bullet list;
+    /// a single line stays a plain paragraph.
+    /// </summary>
+    private static string BuildAgendaHtml(string agenda)
+    {
+        var lines = agenda
+            .Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        if (lines.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        if (lines.Length == 1)
+        {
+            return "<p><b>Agenda</b></p>" +
+                   $"<p>{System.Net.WebUtility.HtmlEncode(lines[0])}</p>";
+        }
+
+        var items = string.Concat(lines.Select(
+            line => $"<li>{System.Net.WebUtility.HtmlEncode(line)}</li>"));
+        return $"<p><b>Agenda</b></p><ul>{items}</ul>";
+    }
+
+    private int ResolveDurationMinutes(int? durationMinutes)
+    {
+        var minutes = durationMinutes is > 0
+            ? durationMinutes.Value
+            : _options.DefaultMeetingDurationMinutes;
+        return Math.Clamp(minutes, 1, 480);
+    }
+
     private object BuildCalendarEvent(
         string title,
         string description,
         DateTime scheduledAt,
         string? attendeeEmail,
         string? appJoinUrl,
-        string? participantName)
+        string? participantName,
+        int? durationMinutes,
+        string organizerEmail,
+        string? participantEmail,
+        string? agenda = null)
     {
-        var durationMinutes = Math.Clamp(_options.DefaultMeetingDurationMinutes, 1, 480);
+        var resolvedDurationMinutes = ResolveDurationMinutes(durationMinutes);
         var attendees = new List<object>();
-        if (!string.IsNullOrEmpty(attendeeEmail))
-        {
-            attendees.Add(new
-            {
-                emailAddress = new { address = attendeeEmail },
-                type = "required"
-            });
-        }
+        var invited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        AddRequiredAttendee(attendees, invited, participantEmail, organizerEmail);
+        AddRequiredAttendee(attendees, invited, attendeeEmail, organizerEmail);
 
         var participant = string.IsNullOrWhiteSpace(participantName)
             ? "The participant"
             : participantName.Trim();
         var safeParticipant = System.Net.WebUtility.HtmlEncode(participant);
+        var participantIsOrganizer = string.IsNullOrWhiteSpace(participantEmail)
+            || string.Equals(participantEmail.Trim(), organizerEmail.Trim(), StringComparison.OrdinalIgnoreCase);
+        var roleLine = participantIsOrganizer
+            ? $"{safeParticipant} joins this meeting."
+            : $"{safeParticipant} is invited to this meeting as an attendee.";
 
-        var bodyHtml =
-            $"<p>{System.Net.WebUtility.HtmlEncode(description)}</p>" +
+        var bodyHtml = $"<p>{System.Net.WebUtility.HtmlEncode(description)}</p>";
+
+        if (!string.IsNullOrWhiteSpace(agenda))
+        {
+            bodyHtml += BuildAgendaHtml(agenda);
+        }
+
+        bodyHtml +=
             "<p><b>Join the Microsoft Teams meeting</b> at the scheduled time. " +
-            $"{safeParticipant} joins this same meeting as a participant.</p>" +
+            $"{roleLine}</p>" +
             "<p>Open the calendar Join link. If WAI Coach is waiting in the lobby, admit it.</p>";
 
         if (!string.IsNullOrWhiteSpace(appJoinUrl))
@@ -466,7 +556,9 @@ public class GraphCalendarService : IGraphCalendarService
         return new
         {
             subject = title,
-            bodyPreview = $"{description} Join the Teams meeting. {participant} joins as a participant.",
+            bodyPreview = participantIsOrganizer
+                ? $"{description} Join the Teams meeting. {participant} joins this meeting."
+                : $"{description} Join the Teams meeting. {participant} is invited as an attendee.",
             body = new
             {
                 contentType = "HTML",
@@ -483,7 +575,7 @@ public class GraphCalendarService : IGraphCalendarService
             },
             end = new
             {
-                dateTime = GraphCalendarClock.FormatUtc(scheduledAt.AddMinutes(durationMinutes)),
+                dateTime = GraphCalendarClock.FormatUtc(scheduledAt.AddMinutes(resolvedDurationMinutes)),
                 timeZone = "UTC"
             },
             attendees,

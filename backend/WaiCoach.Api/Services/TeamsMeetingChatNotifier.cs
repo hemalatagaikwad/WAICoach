@@ -51,12 +51,12 @@ public sealed class TeamsMeetingChatNotifier : ITeamsMeetingChatNotifier
             MeetingChatHtmlBuilder.BuildFeedbackHtml(context, webFeedbackUrl, teamsFeedbackUrl)
         };
 
-        if (context.PostTranscriptToMeetingChat)
-        {
-            var transcriptLines = await LoadTranscriptLinesAsync(context.Feedback.SessionId, cancellationToken);
-            htmlMessages.AddRange(
-                MeetingChatHtmlBuilder.BuildTranscriptHtmlMessages(transcriptLines, context.ScenarioName));
-        }
+        // Always include the saved conversation. Call learner, Join live, and Complete used to
+        // post the transcript only when the call id was still the live-worker marker, so a normal
+        // completed call showed feedback alone.
+        var transcriptLines = await LoadTranscriptLinesAsync(context.Feedback.SessionId, cancellationToken);
+        htmlMessages.AddRange(
+            MeetingChatHtmlBuilder.BuildTranscriptHtmlMessages(transcriptLines, context.ScenarioName));
 
         var result = await _graph.TryPostMeetingChatMessagesAsync(
             context.OrganizerUserEmail,

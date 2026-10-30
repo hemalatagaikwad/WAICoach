@@ -9,13 +9,15 @@ public interface IPracticeSessionService
         Guid userId,
         Scenario scenario,
         CancellationToken cancellationToken = default,
-        bool spokenTurn = false);
+        bool spokenTurn = false,
+        string? agenda = null);
 
     Task EnsureOpeningMessageAsync(
         PracticeSession session,
         Scenario scenario,
         CancellationToken cancellationToken = default,
-        bool spokenTurn = false);
+        bool spokenTurn = false,
+        string? agenda = null);
 
     Task<FeedbackDto> CompleteWithFeedbackAsync(
         PracticeSession session,
@@ -30,5 +32,6 @@ public interface IPracticeSessionService
         PracticeSession session,
         string userText,
         CancellationToken cancellationToken = default,
-        bool spokenTurn = false);
+        bool spokenTurn = false,
+        string? agenda = null);
 }

@@ -20,6 +20,7 @@ import {
   TableHead,
   TableRow,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material'
 import { useNavigate } from 'react-router-dom'
@@ -51,12 +52,15 @@ function canEditMeeting(meeting: MeetingSchedule): boolean {
   return meeting.status === 'Scheduled' && !meeting.sessionId && !meeting.acsCallConnectionId
 }
 
+const AGENDA_MAX_LENGTH = 4000
+
 const initialForm = {
   title: '',
   scheduledAt: toDateTimeLocalValue(new Date(Date.now() + 60 * 60 * 1000)),
   scenarioId: '',
   userId: '',
   attendeeEmail: '',
+  agenda: '',
 }
 
 export default function MeetingsPage() {
@@ -113,6 +117,11 @@ export default function MeetingsPage() {
       return
     }
 
+    if (form.agenda.trim().length > AGENDA_MAX_LENGTH) {
+      showToast(`Agenda must be ${AGENDA_MAX_LENGTH} characters or fewer.`, 'warning')
+      return
+    }
+
     setSaving(true)
     try {
       const created = await createMeetingSchedule({
@@ -121,6 +130,7 @@ export default function MeetingsPage() {
         scenarioId: form.scenarioId,
         userId: form.userId,
         attendeeEmail: form.attendeeEmail.trim() || null,
+        agenda: form.agenda.trim() || null,
       })
       showToast('Meeting scheduled. Share the join link with the learner.', 'success')
       setDialogOpen(false)
@@ -316,7 +326,23 @@ export default function MeetingsPage() {
               <TableBody>
                 {items.map((row) => (
                   <TableRow key={row.id} hover>
-                    <TableCell>{row.title}</TableCell>
+                    <TableCell>
+                      <Stack spacing={0}>
+                        <Typography variant="body2">{row.title}</Typography>
+                        {row.agenda ? (
+                          <Tooltip title={row.agenda} placement="bottom-start">
+                            <Typography
+                              variant="caption"
+                              color="text.secondary"
+                              noWrap
+                              sx={{ display: 'block', maxWidth: 220 }}
+                            >
+                              Agenda: {row.agenda}
+                            </Typography>
+                          </Tooltip>
+                        ) : null}
+                      </Stack>
+                    </TableCell>
                     <TableCell>{row.userName}</TableCell>
                     <TableCell>{row.scenarioName}</TableCell>
                     <TableCell>{new Date(row.scheduledAt).toLocaleString()}</TableCell>
@@ -390,6 +416,21 @@ export default function MeetingsPage() {
         <DialogTitle>Schedule a meeting</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
+            <Alert severity="info">
+              <Typography variant="subtitle2" gutterBottom>
+                Helpful tips
+              </Typography>
+              <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                <li>Use a short title the participant will recognize in the Teams invite.</li>
+                <li>Pick a future date and time. Editing it later keeps the same Teams join link.</li>
+                <li>Choose an active scenario. Inactive scenarios cannot be scheduled.</li>
+                <li>Attendee email is optional. The selected participant is already invited.</li>
+                <li>
+                  Agenda is optional. Put one topic per line. It appears in the Teams invite, and the coach covers those topics in that order without reading the list aloud.
+                </li>
+              </Box>
+            </Alert>
+
             <TextField
               label="Title"
               value={form.title}
@@ -452,6 +493,16 @@ export default function MeetingsPage() {
               value={form.attendeeEmail}
               onChange={(e) => setForm((prev) => ({ ...prev, attendeeEmail: e.target.value }))}
             />
+
+            <TextField
+              label="Agenda"
+              multiline
+              minRows={3}
+              value={form.agenda}
+              onChange={(e) => setForm((prev) => ({ ...prev, agenda: e.target.value }))}
+              inputProps={{ maxLength: AGENDA_MAX_LENGTH }}
+              helperText={`Optional. One topic per line. Shown to the participant in the Teams invite and used to guide the AI coach's questions. ${form.agenda.length}/${AGENDA_MAX_LENGTH} characters.`}
+            />
           </Stack>
         </DialogContent>
         <DialogActions>
@@ -476,6 +527,15 @@ export default function MeetingsPage() {
               label="Attendee email"
               value={editMeeting?.attendeeEmail ?? ''}
               InputProps={{ readOnly: true }}
+            />
+            <TextField
+              label="Agenda"
+              multiline
+              minRows={2}
+              maxRows={6}
+              value={editMeeting?.agenda ?? '(No agenda set)'}
+              InputProps={{ readOnly: true }}
+              helperText="The agenda is set when the meeting is created and can't be changed here."
             />
             <TextField
               label="Scheduled date and time"

@@ -129,11 +129,18 @@ public class SessionsController : ControllerBase
 
         try
         {
+            var meetingAgenda = await _db.MeetingSchedules
+                .AsNoTracking()
+                .Where(m => m.SessionId == session.Id)
+                .Select(m => m.Agenda)
+                .FirstOrDefaultAsync(cancellationToken);
+
             var (userMessage, aiMessage) = await _practiceSessionService.ReplyToUserAsync(
                 session,
                 request.Message,
                 cancellationToken,
-                spokenTurn);
+                spokenTurn,
+                meetingAgenda);
             await _db.SaveChangesAsync(cancellationToken);
 
             if (!skipTeamsSpeak)

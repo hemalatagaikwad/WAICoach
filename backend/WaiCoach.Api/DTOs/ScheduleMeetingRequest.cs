@@ -19,4 +19,11 @@ public class ScheduleMeetingRequest
 
     [EmailAddress]
     public string? AttendeeEmail { get; set; }
+
+    /// <summary>
+    /// Optional meeting agenda. Shown to participants in the Teams calendar invitation and used
+    /// to guide the AI coach's questions and topic order during the session.
+    /// </summary>
+    [MaxLength(4000)]
+    public string? Agenda { get; set; }
 }

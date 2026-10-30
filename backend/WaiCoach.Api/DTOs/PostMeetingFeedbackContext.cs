@@ -20,8 +20,8 @@ public class PostMeetingFeedbackContext
     public IReadOnlyList<string> RecipientEmails { get; init; } = Array.Empty<string>();
 
     /// <summary>
-    /// When true, the Teams meeting chat receives the session transcript only (live join path).
-    /// Feedback still goes to email and the learner bot chat.
+    /// Kept for callers that know the session ended on a live in-meeting join.
+    /// The meeting chat post includes the saved transcript whenever messages exist.
     /// </summary>
     public bool PostTranscriptToMeetingChat { get; init; }
 
@@ -60,7 +60,7 @@ public class PostMeetingFeedbackContext
             LearnerName = meeting.User?.Name,
             MeetingTitle = meeting.Title,
             ScenarioName = meeting.Scenario?.Name,
-            OrganizerUserEmail = meeting.User?.Email,
+            OrganizerUserEmail = meeting.CalendarOwnerEmail(),
             OnlineMeetingId = meeting.OnlineMeetingId,
             JoinUrl = meeting.JoinUrl,
             ThreadId = threadId,

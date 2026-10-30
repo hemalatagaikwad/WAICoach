@@ -8,5 +8,6 @@ public interface IConversationAiService
         Scenario scenario,
         IReadOnlyList<ConversationMessage> history,
         CancellationToken cancellationToken = default,
-        bool spokenTurn = false);
+        bool spokenTurn = false,
+        string? agenda = null);
 }

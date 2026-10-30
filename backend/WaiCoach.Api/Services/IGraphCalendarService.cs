@@ -12,6 +12,9 @@ public interface IGraphCalendarService
         string? attendeeEmail = null,
         string? appJoinUrl = null,
         string? participantName = null,
+        int? durationMinutes = null,
+        string? participantEmail = null,
+        string? agenda = null,
         CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -21,6 +24,7 @@ public interface IGraphCalendarService
         string userEmail,
         string? eventId,
         DateTime scheduledAt,
+        int? durationMinutes = null,
         CancellationToken cancellationToken = default);
 
     Task<string> GetUserObjectIdByEmailAsync(string email, CancellationToken cancellationToken = default);

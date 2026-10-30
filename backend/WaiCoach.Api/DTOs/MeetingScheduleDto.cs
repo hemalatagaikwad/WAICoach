@@ -10,6 +10,7 @@ public class MeetingScheduleDto
     public Guid UserId { get; set; }
     public string UserName { get; set; } = string.Empty;
     public string? AttendeeEmail { get; set; }
+    public string? Agenda { get; set; }
     public string Status { get; set; } = string.Empty;
     public Guid? SessionId { get; set; }
     public bool HasFeedback { get; set; }

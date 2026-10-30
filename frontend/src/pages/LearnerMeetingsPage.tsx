@@ -12,6 +12,7 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  Tooltip,
   Typography,
 } from '@mui/material'
 import { Link as RouterLink, useNavigate } from 'react-router-dom'
@@ -148,7 +149,23 @@ export default function LearnerMeetingsPage() {
               <TableBody>
                 {items.map((row) => (
                   <TableRow key={row.id} hover>
-                    <TableCell>{row.title}</TableCell>
+                    <TableCell>
+                      <Stack spacing={0}>
+                        <Typography variant="body2">{row.title}</Typography>
+                        {row.agenda ? (
+                          <Tooltip title={row.agenda} placement="bottom-start">
+                            <Typography
+                              variant="caption"
+                              color="text.secondary"
+                              noWrap
+                              sx={{ display: 'block', maxWidth: 220 }}
+                            >
+                              Agenda: {row.agenda}
+                            </Typography>
+                          </Tooltip>
+                        ) : null}
+                      </Stack>
+                    </TableCell>
                     <TableCell>{row.scenarioName}</TableCell>
                     <TableCell>{new Date(row.scheduledAt).toLocaleString()}</TableCell>
                     <TableCell>
