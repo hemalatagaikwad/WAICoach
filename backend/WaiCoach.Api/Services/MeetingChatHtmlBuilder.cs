@@ -24,7 +24,7 @@ internal static class MeetingChatHtmlBuilder
         sb.Append(".</p>");
         sb.Append("<p>Score: <strong>");
         sb.Append(feedback.OverallScore);
-        sb.Append("/100</strong> · Sentiment: ");
+        sb.Append("/10</strong> · Sentiment: ");
         sb.Append(WebUtility.HtmlEncode(feedback.CustomerSentiment));
         sb.Append("</p>");
         sb.Append("<p><a href=\"");

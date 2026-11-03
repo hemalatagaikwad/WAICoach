@@ -215,7 +215,7 @@ public sealed class PostMeetingFeedbackNotifier : IPostMeetingFeedbackNotifier
             sb.Append($"<li><strong>Scenario:</strong> {WebUtility.HtmlEncode(context.ScenarioName)}</li>");
         }
 
-        sb.Append($"<li><strong>Overall score:</strong> {feedback.OverallScore}/100</li>");
+        sb.Append($"<li><strong>Overall score:</strong> {feedback.OverallScore}/10</li>");
         sb.Append($"<li><strong>Customer sentiment:</strong> {WebUtility.HtmlEncode(feedback.CustomerSentiment)}</li>");
         sb.Append("</ul>");
 
