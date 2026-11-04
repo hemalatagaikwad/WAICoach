@@ -214,7 +214,7 @@ public sealed class TextToSpeechService : ITextToSpeechService
     {
         var lang = string.IsNullOrWhiteSpace(language) ? "en-US" : language;
         var voice = string.IsNullOrWhiteSpace(voiceName) ? "en-US-JennyNeural" : voiceName;
-        var speakingRate = string.IsNullOrWhiteSpace(rate) ? "-10%" : rate.Trim();
+        var speakingRate = string.IsNullOrWhiteSpace(rate) ? "0%" : rate.Trim();
         return
             $"<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" xml:lang=\"{XmlEscape(lang)}\">" +
             $"<voice name=\"{XmlEscape(voice)}\">" +
@@ -259,8 +259,12 @@ public sealed class TextToSpeechService : ITextToSpeechService
 
     private sealed class StreamingTtsCallback : PushAudioOutputStreamCallback
     {
+        private const int SilenceThreshold = 512;
+        private const int LeadInSamples = 160;
+
         private readonly Action<byte[]> _onChunk;
         private readonly CancellationToken _cancellationToken;
+        private bool _heardVoice;
 
         public StreamingTtsCallback(Action<byte[]> onChunk, CancellationToken cancellationToken)
         {
@@ -275,8 +279,51 @@ public sealed class TextToSpeechService : ITextToSpeechService
                 return 0;
             }
 
-            _onChunk(dataBuffer);
+            var chunk = dataBuffer;
+            if (!_heardVoice)
+            {
+                chunk = TrimLeadingQuiet(dataBuffer);
+                if (chunk.Length == 0)
+                {
+                    return (uint)dataBuffer.Length;
+                }
+
+                _heardVoice = true;
+            }
+
+            _onChunk(chunk);
             return (uint)dataBuffer.Length;
+        }
+
+        private static byte[] TrimLeadingQuiet(byte[] pcm)
+        {
+            if (pcm.Length < 4 || pcm.Length % 2 != 0)
+            {
+                return pcm;
+            }
+
+            var samples = pcm.Length / 2;
+            var start = 0;
+            while (start < samples && Math.Abs(BitConverter.ToInt16(pcm, start * 2)) < SilenceThreshold)
+            {
+                start++;
+            }
+
+            if (start == 0)
+            {
+                return pcm;
+            }
+
+            if (start >= samples)
+            {
+                return Array.Empty<byte>();
+            }
+
+            start = Math.Max(0, start - LeadInSamples);
+            var offset = start * 2;
+            var trimmed = new byte[pcm.Length - offset];
+            Buffer.BlockCopy(pcm, offset, trimmed, 0, trimmed.Length);
+            return trimmed;
         }
     }
 }

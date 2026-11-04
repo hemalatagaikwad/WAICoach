@@ -122,7 +122,7 @@ public class ConversationAiServiceRagTests
             UserHistory("Hello"),
             spokenTurn: true);
 
-        Assert.Contains("1-2 short sentences", capture.Body);
+        Assert.Contains("one short spoken sentence", capture.Body);
         Assert.Contains("live phone call", capture.Body);
         Assert.Contains("\"max_tokens\":120", capture.Body.Replace(" ", string.Empty));
         Assert.DoesNotContain("2-5 sentences", capture.Body);

@@ -36,6 +36,10 @@ builder.Services.Configure<AzureSearchOptions>(builder.Configuration.GetSection(
 builder.Services.AddDbContext<WaiCoachDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
 
+builder.Services.AddHttpClient("AzureSpeech", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(12);
+});
 builder.Services.AddSingleton<ISpeechService, AzureSpeechService>();
 builder.Services.AddSingleton<IScenarioVoiceResolver, ScenarioVoiceResolver>();
 builder.Services.AddSingleton<CallAudioCache>();

@@ -88,7 +88,13 @@ public class ConversationAiService : IConversationAiService
                 throw new ClaudeApiException("OpenRouter returned an empty conversation response.");
             }
 
-            return text.Trim();
+            text = text.Trim();
+            if (spokenTurn)
+            {
+                text = FirstSpokenSentence(text);
+            }
+
+            return text;
         }
         catch (ClaudeApiException)
         {
@@ -114,7 +120,7 @@ public class ConversationAiService : IConversationAiService
     private static string BuildConversationSystemPrompt(Scenario scenario, bool spokenTurn = false, string? agenda = null)
     {
         var lengthRule = spokenTurn
-            ? "Speak as if you are on a live phone call. Keep spoken replies to 1-2 short sentences so they can be read aloud quickly. Ask at most one question. Do not list items."
+            ? "Speak as if you are on a live phone call. Reply with one short spoken sentence, about 8 to 16 words, so the other person hears you quickly. Ask at most one brief question. Do not add a second sentence. Do not list items."
             : "Keep replies concise (2-5 sentences) and conversational.";
         var baseInstructions =
             $"""
@@ -150,6 +156,25 @@ public class ConversationAiService : IConversationAiService
             (string.IsNullOrWhiteSpace(scenario.SystemPrompt)
                 ? string.Empty
                 : $"Additional scenario guidance:\n{scenario.SystemPrompt}");
+    }
+
+    /// <summary>
+    /// Keeps the line that will be spoken to the first sentence so text-to-speech
+    /// and playback start from a short clip instead of a paragraph.
+    /// </summary>
+    internal static string FirstSpokenSentence(string text)
+    {
+        var trimmed = text.Trim();
+        if (trimmed.Length == 0)
+        {
+            return trimmed;
+        }
+
+        var match = System.Text.RegularExpressions.Regex.Match(
+            trimmed,
+            @"^(.+?(?<!\d)[.!?](?!\d))(?:\s+|$)",
+            System.Text.RegularExpressions.RegexOptions.Singleline);
+        return match.Success ? match.Groups[1].Value.Trim() : trimmed;
     }
 
     /// <summary>

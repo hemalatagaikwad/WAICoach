@@ -166,8 +166,12 @@ public class ConversationAiServiceAgendaTests
             spokenTurn: true,
             agenda: "Discuss support ticket backlog");
 
-        Assert.Contains("1-2 short sentences", capture.Body);
+        Assert.Contains("one short spoken sentence", capture.Body);
         Assert.Contains("live phone call", capture.Body);
+        Assert.Equal("Hi, John Smith here.", ConversationAiService.FirstSpokenSentence(
+            "Hi, John Smith here. Thanks for joining us today."));
+        Assert.Equal("10:00 PM is fine.", ConversationAiService.FirstSpokenSentence(
+            "10:00 PM is fine. I'll be available then."));
         Assert.Contains("Meeting agenda", capture.Body);
         Assert.Contains("Discuss support ticket backlog", capture.Body);
     }

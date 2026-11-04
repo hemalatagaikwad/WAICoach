@@ -32,10 +32,28 @@ public class AzureSpeechServiceTests
     }
 
     [Fact]
-    public void BuildSpeechSsml_UsesSlowerRateByDefault()
+    public void BuildSpeechSsml_UsesNaturalRateByDefault()
     {
         var ssml = AzureSpeechService.BuildSpeechSsml("Hello", "en-US-JennyNeural", "en-US", null);
 
-        Assert.Contains("rate=\"-10%\"", ssml);
+        Assert.Contains("rate=\"0%\"", ssml);
+    }
+
+    [Fact]
+    public void ReadFastTranscript_ReturnsCombinedPhraseText()
+    {
+        var text = AzureSpeechService.ReadFastTranscript(
+            """{"combinedPhrases":[{"text":" Hello there. "}]}""");
+
+        Assert.Equal("Hello there.", text);
+    }
+
+    [Fact]
+    public void ReadFastTranscript_EmptyPhraseIsNotMissing()
+    {
+        var text = AzureSpeechService.ReadFastTranscript(
+            """{"combinedPhrases":[{"text":"  "}]}""");
+
+        Assert.Equal(string.Empty, text);
     }
 }

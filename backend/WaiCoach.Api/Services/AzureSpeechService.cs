@@ -1,3 +1,6 @@
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
 using Microsoft.CognitiveServices.Speech;
 using Microsoft.CognitiveServices.Speech.Audio;
 using Microsoft.Extensions.Options;
@@ -13,13 +16,16 @@ public class AzureSpeechService : ISpeechService
 {
     private readonly AzureSpeechOptions _options;
     private readonly ILogger<AzureSpeechService> _logger;
+    private readonly IHttpClientFactory? _httpClientFactory;
 
     public AzureSpeechService(
         IOptions<AzureSpeechOptions> options,
-        ILogger<AzureSpeechService> logger)
+        ILogger<AzureSpeechService> logger,
+        IHttpClientFactory? httpClientFactory = null)
     {
         _options = options.Value;
         _logger = logger;
+        _httpClientFactory = httpClientFactory;
     }
 
     public async Task<string> SpeechToTextAsync(
@@ -36,6 +42,20 @@ public class AzureSpeechService : ISpeechService
 
         try
         {
+            var fast = await TryFastTranscribeAsync(audioContent, cancellationToken).ConfigureAwait(false);
+            if (fast is not null)
+            {
+                if (string.IsNullOrWhiteSpace(fast))
+                {
+                    _logger.LogWarning("Fast transcription found no speech. ContentType={ContentType}", contentType);
+                    throw new SpeechServiceException(
+                        "Sorry, I couldn't understand the speech. Please try again with a clearer WAV recording.",
+                        400);
+                }
+
+                return fast;
+            }
+
             var speechConfig = CreateSpeechConfig();
             speechConfig.SpeechRecognitionLanguage = _options.Language;
 
@@ -267,7 +287,7 @@ public class AzureSpeechService : ISpeechService
     {
         var lang = string.IsNullOrWhiteSpace(language) ? "en-US" : language;
         var voice = string.IsNullOrWhiteSpace(voiceName) ? "en-US-JennyNeural" : voiceName;
-        var speakingRate = string.IsNullOrWhiteSpace(rate) ? "-10%" : rate.Trim();
+        var speakingRate = string.IsNullOrWhiteSpace(rate) ? "0%" : rate.Trim();
         return
             $"<speak version=\"1.0\" xmlns=\"http://www.w3.org/2001/10/synthesis\" xml:lang=\"{XmlEscape(lang)}\">" +
             $"<voice name=\"{XmlEscape(voice)}\">" +
@@ -321,6 +341,88 @@ public class AzureSpeechService : ISpeechService
             .Replace(">", "&gt;")
             .Replace("\"", "&quot;")
             .Replace("'", "&apos;");
+
+    /// <summary>
+    /// Short-audio transcription returns in about a second. The speech SDK path
+    /// opens a new recognition session per turn and was adding several seconds
+    /// before the coach could answer.
+    /// </summary>
+    private async Task<string?> TryFastTranscribeAsync(byte[] audio, CancellationToken cancellationToken)
+    {
+        if (_httpClientFactory is null || audio.Length < 44 || audio.Length > 2_000_000 || !IsRiffWave(audio))
+        {
+            return null;
+        }
+
+        try
+        {
+            var client = _httpClientFactory.CreateClient("AzureSpeech");
+            var region = string.IsNullOrWhiteSpace(_options.Region) ? "eastus" : _options.Region.Trim();
+            var locale = string.IsNullOrWhiteSpace(_options.Language) ? "en-US" : _options.Language.Trim();
+            var url =
+                $"https://{region}.api.cognitive.microsoft.com/speechtotext/transcriptions:transcribe?api-version=2024-11-15";
+
+            using var body = new MultipartFormDataContent();
+            var audioContent = new ByteArrayContent(audio);
+            audioContent.Headers.ContentType = new MediaTypeHeaderValue("audio/wav");
+            body.Add(audioContent, "audio", "turn.wav");
+            var definition = new StringContent(
+                JsonSerializer.Serialize(new { locales = new[] { locale } }),
+                Encoding.UTF8,
+                "application/json");
+            body.Add(definition, "definition");
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = body };
+            request.Headers.TryAddWithoutValidation("Ocp-Apim-Subscription-Key", _options.SubscriptionKey);
+
+            using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning(
+                    "Fast transcription failed. Status={Status} Body={Body}",
+                    (int)response.StatusCode,
+                    json.Length > 300 ? json[..300] : json);
+                return null;
+            }
+
+            var text = ReadFastTranscript(json);
+            if (text is null)
+            {
+                return null;
+            }
+
+            _logger.LogInformation("Fast transcription finished ({Chars} chars).", text.Length);
+            return text;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Fast transcription failed; falling back to the speech SDK.");
+            return null;
+        }
+    }
+
+    internal static string? ReadFastTranscript(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        if (!document.RootElement.TryGetProperty("combinedPhrases", out var phrases)
+            || phrases.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        foreach (var phrase in phrases.EnumerateArray())
+        {
+            if (phrase.TryGetProperty("text", out var text)
+                && text.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(text.GetString()))
+            {
+                return text.GetString()!.Trim();
+            }
+        }
+
+        return string.Empty;
+    }
 
     private void EnsureConfigured()
     {

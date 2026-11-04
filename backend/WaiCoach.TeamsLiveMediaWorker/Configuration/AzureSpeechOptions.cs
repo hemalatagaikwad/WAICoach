@@ -13,10 +13,10 @@ public class AzureSpeechOptions
     public string VoiceName { get; set; } = "en-US-JennyNeural";
 
     /// <summary>
-    /// SSML speech rate used by every worker TTS path. -10% is deliberately
-    /// conversational rather than the former accelerated +20%.
+    /// SSML speech rate used by every worker TTS path. 0% is a normal
+    /// conversational pace so the coach does not sound slowed down.
     /// </summary>
-    public string SpeechSynthesisRate { get; set; } = "-10%";
+    public string SpeechSynthesisRate { get; set; } = "0%";
 
     /// <summary>
     /// Silence after the learner pauses before a live utterance is finalized.
