@@ -37,6 +37,7 @@ public sealed class TeamsCallService
     private int _hangUpAfterEmpty;
     private int _rosterWatchGeneration;
     private TaskCompletionSource<bool> _joinOutcome = NewJoinOutcomeSource();
+    private TaskCompletionSource<bool> _learnerPresent = NewJoinOutcomeSource();
 
     public TeamsCallService(
         IOptions<TeamsMediaOptions> media,
@@ -159,6 +160,7 @@ public sealed class TeamsCallService
             _hangUpAfterEmpty = 0;
             Interlocked.Increment(ref _rosterWatchGeneration);
             _joinOutcome = NewJoinOutcomeSource();
+            _learnerPresent = NewJoinOutcomeSource();
         }
     }
 
@@ -540,6 +542,8 @@ public sealed class TeamsCallService
                     MaybeHangUpWhenLearnerLeft(call);
                 };
             }
+
+            NoteLearnersFromRoster(call);
         }
         catch (Exception ex)
         {
@@ -560,7 +564,7 @@ public sealed class TeamsCallService
             var learners = CountConfirmedLearners(roster);
             if (learners > 0)
             {
-                Interlocked.Exchange(ref _hadHumanParticipant, 1);
+                NoteLearnerPresent();
                 Interlocked.Exchange(ref _hangUpAfterEmpty, 0);
                 return;
             }
@@ -639,6 +643,59 @@ public sealed class TeamsCallService
         {
             _logger.LogDebug(ex, "Could not inspect the roster after a participant change.");
         }
+    }
+
+    /// <summary>
+    /// Completes when a real participant is in the meeting, not still in the lobby.
+    /// The introduction waits for this so it is not spoken before anyone can hear it.
+    /// </summary>
+    public Task WaitUntilLearnerPresentAsync(CancellationToken cancellationToken)
+    {
+        Task task;
+        lock (_gate)
+        {
+            if (_hadHumanParticipant == 1)
+            {
+                return Task.CompletedTask;
+            }
+
+            task = _learnerPresent.Task;
+        }
+
+        return task.WaitAsync(cancellationToken);
+    }
+
+    private void NoteLearnersFromRoster(ICall call)
+    {
+        try
+        {
+            var roster = new List<VideoParticipant>();
+            foreach (var participant in call.Participants)
+            {
+                roster.Add(ToVideoParticipant(participant, _graph.ClientId));
+            }
+
+            if (CountConfirmedLearners(roster) > 0)
+            {
+                NoteLearnerPresent();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not check whether a learner is already in the meeting.");
+        }
+    }
+
+    private void NoteLearnerPresent()
+    {
+        TaskCompletionSource<bool> source;
+        lock (_gate)
+        {
+            _hadHumanParticipant = 1;
+            source = _learnerPresent;
+        }
+
+        source.TrySetResult(true);
     }
 
     internal static int CountConfirmedLearners(IEnumerable<VideoParticipant> roster)

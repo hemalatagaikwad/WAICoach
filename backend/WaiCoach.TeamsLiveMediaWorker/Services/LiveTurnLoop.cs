@@ -20,6 +20,7 @@ public sealed class LiveTurnLoop
     private readonly ITextToSpeechService _tts;
     private readonly LiveConversationHost _conversation;
     private readonly TeamsMediaService _teamsMedia;
+    private readonly TeamsCallService _teamsCall;
     private readonly LiveAudioPipeline _livePipeline;
     private readonly TeamsMediaOptions _options;
     private readonly ILogger<LiveTurnLoop> _logger;
@@ -32,6 +33,7 @@ public sealed class LiveTurnLoop
         ITextToSpeechService tts,
         LiveConversationHost conversation,
         TeamsMediaService teamsMedia,
+        TeamsCallService teamsCall,
         LiveAudioPipeline livePipeline,
         IOptions<TeamsMediaOptions> options,
         IOptions<AzureSpeechOptions> speech,
@@ -42,6 +44,7 @@ public sealed class LiveTurnLoop
         _tts = tts;
         _conversation = conversation;
         _teamsMedia = teamsMedia;
+        _teamsCall = teamsCall;
         _livePipeline = livePipeline;
         _options = options.Value;
         _speech = speech.Value;
@@ -97,12 +100,31 @@ public sealed class LiveTurnLoop
         }
 
         _logger.LogInformation("Live multi-turn listening on the Teams audio socket.");
-        // Listening and silence frames start immediately. The opening line is streamed
-        // into the same send pump, so the call does not sit silent while TTS is built.
+        // Listening starts immediately. The introduction waits until a learner is in
+        // the meeting, then pauses so their Teams client is actually playing audio.
         await _livePipeline.RunAsync(
             _teamsMedia,
             cancellationToken,
-            ct => _conversation.GetOpeningLineAsync(ct)).ConfigureAwait(false);
+            ReadOpeningWhenLearnerCanHearAsync).ConfigureAwait(false);
+    }
+
+    private async Task<string?> ReadOpeningWhenLearnerCanHearAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            _logger.LogInformation("Waiting for a learner to be in the meeting before the introduction.");
+            await _teamsCall.WaitUntilLearnerPresentAsync(cancellationToken)
+                .WaitAsync(TimeSpan.FromSeconds(90), cancellationToken)
+                .ConfigureAwait(false);
+            _logger.LogInformation("Learner is in the meeting. Pausing so Teams can play the introduction.");
+        }
+        catch (TimeoutException)
+        {
+            _logger.LogWarning("No learner was confirmed on the roster within 90 seconds. Speaking the introduction anyway.");
+        }
+
+        await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken).ConfigureAwait(false);
+        return await _conversation.GetOpeningLineAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private async Task HandleTranscriptAsync(string transcript, int turnNumber, CancellationToken cancellationToken)
