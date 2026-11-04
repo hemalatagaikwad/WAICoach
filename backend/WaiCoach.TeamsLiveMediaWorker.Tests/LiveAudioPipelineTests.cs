@@ -42,7 +42,7 @@ public sealed class LiveAudioPipelineTests
 
         await WaitUntilAsync(() => speech.Started, cts.Token);
         speech.RaiseFinal("Let's start the kickoff.");
-        await WaitUntilAsync(() => transport.Sent.Count > 0, cts.Token);
+        await WaitUntilAsync(() => conversation.Calls >= 1 && tts.Calls >= 1, cts.Token);
 
         Assert.Equal("Let's start the kickoff.", conversation.LastTranscript);
         Assert.Equal(1, conversation.Calls);
@@ -165,6 +165,57 @@ public sealed class LiveAudioPipelineTests
 
         Assert.Equal(1, hungUp);
         Assert.Equal(0, conversation.Calls);
+    }
+
+    [Fact]
+    public async Task QuietSocket_SendsSilenceUntilSpeechIsReady()
+    {
+        var speech = new FakeSpeechSession();
+        var conversation = new FakeConversation();
+        var transport = new FakeTeamsAudioTransport();
+        var pipeline = CreatePipeline(speech, conversation, new FakeTts());
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var running = pipeline.RunAsync(transport, cts.Token);
+
+        await WaitUntilAsync(() => transport.SentCount >= 3, cts.Token);
+        var quietFrames = transport.Snapshot();
+
+        Assert.All(quietFrames, frame =>
+        {
+            Assert.Equal(PcmFrameAssembler.Pcm16KMono20MsBytes, frame.Length);
+            Assert.All(frame, b => Assert.Equal(0, b));
+        });
+        Assert.Equal(0, conversation.Calls);
+
+        cts.Cancel();
+        await running;
+    }
+
+    [Fact]
+    public async Task OpeningLine_IsHeardWhileListeningAlreadyStarted()
+    {
+        var speech = new FakeSpeechSession();
+        var tts = new FakeTts
+        {
+            StreamDelay = TimeSpan.FromMilliseconds(800),
+            Audio = LoudPcmFrame()
+        };
+        var transport = new FakeTeamsAudioTransport();
+        var pipeline = CreatePipeline(speech, new FakeConversation(), tts);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var running = pipeline.RunAsync(
+            transport,
+            cts.Token,
+            _ => Task.FromResult<string?>("Hi, I'm John."));
+
+        await WaitUntilAsync(() => speech.Started && transport.SentCount >= 2, cts.Token);
+        Assert.Equal(0, tts.Chunks);
+
+        await WaitUntilAsync(() => tts.Chunks >= 1 && transport.Snapshot().Any(frame => frame.Any(b => b != 0)), cts.Token);
+        Assert.Equal("Hi, I'm John.", tts.LastText);
+
+        cts.Cancel();
+        await running;
     }
 
     [Fact]
@@ -359,6 +410,7 @@ public sealed class LiveAudioPipelineTests
     private sealed class FakeTts : ITextToSpeechService
     {
         public int Calls { get; private set; }
+        public int Chunks { get; private set; }
         public string? LastText { get; private set; }
         public byte[] Audio { get; set; } = new byte[PcmFrameAssembler.Pcm16KMono20MsBytes];
         public TimeSpan StreamDelay { get; set; }
@@ -388,6 +440,7 @@ public sealed class LiveAudioPipelineTests
 
             cancellationToken.ThrowIfCancellationRequested();
             onPcmChunk(Audio);
+            Chunks++;
         }
 
         public string WriteWavFile(byte[] pcm, int sampleRate = 16000, string fileName = "phase6.wav")
@@ -396,9 +449,32 @@ public sealed class LiveAudioPipelineTests
 
     private sealed class FakeTeamsAudioTransport : ITeamsAudioTransport
     {
+        private readonly object _sentGate = new();
+        private readonly List<byte[]> _sent = [];
+
         public bool IsConnected { get; private set; } = true;
         public bool IsPlaying { get; set; }
-        public List<byte[]> Sent { get; } = [];
+        public List<byte[]> Sent
+        {
+            get
+            {
+                lock (_sentGate)
+                {
+                    return _sent.ToList();
+                }
+            }
+        }
+
+        public int SentCount
+        {
+            get
+            {
+                lock (_sentGate)
+                {
+                    return _sent.Count;
+                }
+            }
+        }
 
         public event Action<byte[]>? PcmReceived;
         public event Action? Disconnected;
@@ -407,8 +483,20 @@ public sealed class LiveAudioPipelineTests
 
         public bool TrySendFrame(byte[] pcmFrame, long timestamp)
         {
-            Sent.Add(pcmFrame);
+            lock (_sentGate)
+            {
+                _sent.Add(pcmFrame);
+            }
+
             return true;
+        }
+
+        public byte[][] Snapshot()
+        {
+            lock (_sentGate)
+            {
+                return _sent.ToArray();
+            }
         }
 
         public void Detach()

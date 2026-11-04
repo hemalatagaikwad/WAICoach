@@ -52,11 +52,8 @@ public class PracticeSessionService : IPracticeSessionService
         bool spokenTurn = false,
         string? agenda = null)
     {
-        if (spokenTurn)
-        {
-            return;
-        }
-
+        // Spoken meetings still need a saved opening line. Join live speaks that line
+        // as soon as the audio socket attaches, before the learner says anything.
         var hasMessages = session.Messages.Count > 0
             || await _db.ConversationMessages.AnyAsync(m => m.SessionId == session.Id, cancellationToken);
 

@@ -57,10 +57,8 @@ public class PracticeSessionServiceAgendaTests
     }
 
     [Fact]
-    public async Task CreateWithOpeningAsync_SpokenTurn_SkipsOpeningSoAgendaIsNotUsedYet()
+    public async Task CreateWithOpeningAsync_SpokenTurn_SavesOpeningAndForwardsAgenda()
     {
-        // Meetings always open spoken (the learner speaks first); EnsureOpeningMessageAsync
-        // intentionally skips generating text for spokenTurn, so the AI call never happens here.
         using var db = CreateDb();
         var (scenario, user) = await SeedAsync(db);
         var ai = new FakeConversationAiService();
@@ -68,8 +66,12 @@ public class PracticeSessionServiceAgendaTests
 
         var session = await sut.CreateWithOpeningAsync(user.Id, scenario, CancellationToken.None, spokenTurn: true, agenda: "Discuss goals");
 
-        Assert.Equal(0, ai.CallCount);
-        Assert.Empty(session.Messages);
+        Assert.Equal(1, ai.CallCount);
+        Assert.True(ai.LastSpokenTurn);
+        Assert.Equal("Discuss goals", ai.LastAgenda);
+        var opening = Assert.Single(session.Messages.DistinctBy(m => m.Id));
+        Assert.Equal("AI", opening.SenderType);
+        Assert.Equal(ai.Reply, opening.Message);
     }
 
     private static WaiCoachDbContext CreateDb()

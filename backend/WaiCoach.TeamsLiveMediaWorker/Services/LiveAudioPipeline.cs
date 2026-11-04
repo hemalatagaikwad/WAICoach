@@ -45,7 +45,10 @@ public sealed class LiveAudioPipeline
         _hangUp = hangUp;
     }
 
-    public async Task RunAsync(ITeamsAudioTransport transport, CancellationToken cancellationToken)
+    public async Task RunAsync(
+        ITeamsAudioTransport transport,
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<string?>>? readOpeningLine = null)
     {
         ArgumentNullException.ThrowIfNull(transport);
 
@@ -161,6 +164,7 @@ public sealed class LiveAudioPipeline
 
         transport.Disconnected += OnDisconnected;
 
+        var openingTask = Task.CompletedTask;
         try
         {
             _logger.LogInformation("STT started for the live Teams audio socket.");
@@ -169,6 +173,7 @@ public sealed class LiveAudioPipeline
             var incomingTask = PumpIncomingAsync(incoming.Reader, speech, transport, ct);
             var conversationTask = ProcessTranscriptsAsync(transcripts.Reader, outgoing.Writer, transport, turnGate, ct);
             var outgoingTask = PumpOutgoingAsync(outgoing.Reader, transport, ct);
+            openingTask = SpeakOpeningAsync(outgoing.Writer, transport, turnGate, ct);
 
             _logger.LogInformation(
                 "Live audio pipeline is running. The coach stops if the learner talks over it.");
@@ -204,6 +209,22 @@ public sealed class LiveAudioPipeline
             transcripts.Writer.TryComplete();
             outgoing.Writer.TryComplete();
             transport.IsPlaying = false;
+            try
+            {
+                linked.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            try
+            {
+                await openingTask.ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Opening line task ended after the pipeline stopped.");
+            }
 
             try
             {
@@ -383,6 +404,62 @@ public sealed class LiveAudioPipeline
                 turn.SessionId,
                 turn.AiText.Length);
 
+            await SpeakTextAsync(turn.AiText, writer, audio, token).ConfigureAwait(false);
+        }
+
+        async Task SpeakOpeningAsync(
+            ChannelWriter<PlaybackFrame> writer,
+            ITeamsAudioTransport audio,
+            SemaphoreSlim gate,
+            CancellationToken token)
+        {
+            if (readOpeningLine is null)
+            {
+                return;
+            }
+
+            try
+            {
+                await gate.WaitAsync(token).ConfigureAwait(false);
+                try
+                {
+                    if (Volatile.Read(ref callEnded) == 1)
+                    {
+                        return;
+                    }
+
+                    var opening = await readOpeningLine(token).ConfigureAwait(false);
+                    if (string.IsNullOrWhiteSpace(opening))
+                    {
+                        _logger.LogInformation("No opening line is saved for this session. Listening for the learner.");
+                        return;
+                    }
+
+                    _logger.LogInformation(
+                        "Speaking opening line on the live Teams audio socket ({Length} chars).",
+                        opening.Length);
+                    await SpeakTextAsync(opening, writer, audio, token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Opening line failed. Listening continues.");
+            }
+        }
+
+        async Task SpeakTextAsync(
+            string text,
+            ChannelWriter<PlaybackFrame> writer,
+            ITeamsAudioTransport audio,
+            CancellationToken token)
+        {
             try
             {
                 await audio.WaitUntilSendReadyAsync(token).ConfigureAwait(false);
@@ -405,7 +482,7 @@ public sealed class LiveAudioPipeline
                 _logger.LogInformation("TTS started.");
 
                 await _tts.SynthesizeStreamingAsync(
-                    turn.AiText,
+                    text,
                     chunk =>
                     {
                         if (generation != Volatile.Read(ref playbackGeneration))
@@ -459,7 +536,10 @@ public sealed class LiveAudioPipeline
                     ttsCts = null;
                 }
 
-                audio.IsPlaying = false;
+                if (generation == Volatile.Read(ref playbackGeneration))
+                {
+                    audio.IsPlaying = false;
+                }
             }
         }
 
@@ -501,7 +581,10 @@ public sealed class LiveAudioPipeline
             CancellationToken token)
         {
             var frameMs = Math.Max(10, _options.FrameDurationMilliseconds);
-            var sent = 0;
+            var silence = new byte[FrameBytes()];
+            var sentSpeech = 0;
+            var sentSilence = 0;
+            var sendFailures = 0;
             long timestamp = DateTime.UtcNow.Ticks;
 
             try
@@ -522,27 +605,50 @@ public sealed class LiveAudioPipeline
                 using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(frameMs));
                 while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
                 {
-                    if (!reader.TryRead(out var item))
+                    byte[]? frame = null;
+                    while (reader.TryRead(out var item))
                     {
-                        continue;
+                        if (item.Generation != Volatile.Read(ref playbackGeneration))
+                        {
+                            continue;
+                        }
+
+                        frame = item.Pcm;
+                        break;
                     }
 
-                    if (item.Generation != Volatile.Read(ref playbackGeneration))
-                    {
-                        continue;
-                    }
-
-                    if (!audio.TrySendFrame(item.Pcm, timestamp))
-                    {
-                        _logger.LogWarning("Could not send an audio frame to Teams (socket disconnected or invalid format).");
-                        continue;
-                    }
-
+                    // An idle send direction is reported by Teams as an audio-socket stall
+                    // and the next sentence is then heard many seconds late. Silence keeps
+                    // the clock moving until the next spoken frame is ready.
+                    var payload = frame ?? silence;
+                    var sent = audio.TrySendFrame(payload, timestamp);
                     timestamp += frameMs * 10_000L;
-                    sent++;
-                    if (sent == 1 || sent % 50 == 0)
+                    if (!sent)
                     {
-                        _logger.LogInformation("Audio sent to Teams. frames={Frames}", sent);
+                        var failures = ++sendFailures;
+                        if (failures == 1 || failures % 100 == 0)
+                        {
+                            _logger.LogWarning("Could not send an audio frame to Teams (socket disconnected or invalid format).");
+                        }
+
+                        continue;
+                    }
+
+                    if (frame is null)
+                    {
+                        var quiet = ++sentSilence;
+                        if (quiet == 1)
+                        {
+                            _logger.LogInformation("Sending silence on the Teams audio socket so replies are not delayed by a send stall.");
+                        }
+
+                        continue;
+                    }
+
+                    sentSpeech++;
+                    if (sentSpeech == 1 || sentSpeech % 50 == 0)
+                    {
+                        _logger.LogInformation("Audio sent to Teams. frames={Frames}", sentSpeech);
                     }
                 }
             }
