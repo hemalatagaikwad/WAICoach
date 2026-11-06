@@ -46,7 +46,6 @@ export interface ParticipantListItem {
   email: string
   role: string
   team: string
-  enrollmentStatus: string
   sessionsCompleted: number
   averageScore: number | null
   lastSessionAt: string | null
@@ -74,7 +73,6 @@ export interface AdminScenario {
   goldenRules: string[]
   durationMinutes: number | null
   status: string
-  communicationStyle: string
   personaGender: string
   voiceName?: string | null
   personaId?: string | null
@@ -93,7 +91,6 @@ export interface UpsertScenarioRequest {
   goldenRules: string[]
   durationMinutes?: number | null
   status?: string
-  communicationStyle?: string
   personaGender?: string
   voiceName?: string | null
   personaId?: string | null
@@ -142,11 +139,8 @@ export interface PersonaMaster {
   name: string
   title: string
   description: string
-  communicationStyle: string
   gender: string
   voiceName?: string | null
-  roleId: string | null
-  roleName?: string | null
   isActive: boolean
 }
 
@@ -154,10 +148,8 @@ export interface UpsertPersonaRequest {
   name: string
   title: string
   description: string
-  communicationStyle?: string
   gender?: string
   voiceName?: string | null
-  roleId?: string | null
   isActive?: boolean
 }
 
@@ -211,16 +203,6 @@ export interface AdminReportSummary {
     averageScore: number | null
   }[]
   rolePerformance: RoleProgress[]
-}
-
-export interface Enrollment {
-  id: string
-  participantId: string
-  participantName: string
-  scenarioId: string
-  scenarioName: string
-  status: string
-  enrolledAt: string
 }
 
 export interface MeetingSchedule {

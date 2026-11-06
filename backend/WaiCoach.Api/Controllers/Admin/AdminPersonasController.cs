@@ -17,13 +17,11 @@ public class AdminPersonasController : ControllerBase
 
     [HttpGet]
     public async Task<ActionResult<List<PersonaDto>>> List(
-        [FromQuery] Guid? roleId,
         [FromQuery] bool? activeOnly,
         [FromQuery] string? search,
         CancellationToken cancellationToken)
     {
-        var query = _db.Personas.AsNoTracking().Include(p => p.Role).AsQueryable();
-        if (roleId.HasValue) query = query.Where(p => p.RoleId == roleId);
+        var query = _db.Personas.AsNoTracking().AsQueryable();
         if (activeOnly == true) query = query.Where(p => p.IsActive);
         if (!string.IsNullOrWhiteSpace(search))
         {
@@ -40,7 +38,6 @@ public class AdminPersonasController : ControllerBase
     public async Task<ActionResult<PersonaDto>> Get(Guid id, CancellationToken cancellationToken)
     {
         var persona = await _db.Personas.AsNoTracking()
-            .Include(p => p.Role)
             .FirstOrDefaultAsync(p => p.Id == id, cancellationToken);
         return persona is null ? NotFound(new { message = "Persona not found." }) : Ok(Map(persona));
     }
@@ -56,12 +53,6 @@ public class AdminPersonasController : ControllerBase
             return BadRequest(new { message = "Gender must be Male, Female, or Neutral." });
         }
 
-        if (request.RoleId.HasValue
-            && !await _db.Roles.AnyAsync(r => r.Id == request.RoleId && r.IsActive, cancellationToken))
-        {
-            return BadRequest(new { message = "Role not found or inactive." });
-        }
-
         var gender = CustomerVoiceCatalog.NormalizeGender(request.Gender);
         var persona = new Persona
         {
@@ -69,18 +60,15 @@ public class AdminPersonasController : ControllerBase
             Name = request.Name.Trim(),
             Title = request.Title.Trim(),
             Description = request.Description.Trim(),
-            CommunicationStyle = request.CommunicationStyle?.Trim() ?? string.Empty,
             Gender = gender,
             VoiceName = string.IsNullOrWhiteSpace(request.VoiceName)
                 ? CustomerVoiceCatalog.VoiceForGender(gender)
                 : request.VoiceName.Trim(),
-            RoleId = request.RoleId,
             IsActive = request.IsActive
         };
         _db.Personas.Add(persona);
         await _db.SaveChangesAsync(cancellationToken);
 
-        await _db.Entry(persona).Reference(p => p.Role).LoadAsync(cancellationToken);
         return CreatedAtAction(nameof(Get), new { id = persona.Id }, Map(persona));
     }
 
@@ -96,29 +84,19 @@ public class AdminPersonasController : ControllerBase
             return BadRequest(new { message = "Gender must be Male, Female, or Neutral." });
         }
 
-        var persona = await _db.Personas.Include(p => p.Role)
-            .FirstOrDefaultAsync(p => p.Id == id, cancellationToken);
+        var persona = await _db.Personas.FirstOrDefaultAsync(p => p.Id == id, cancellationToken);
         if (persona is null) return NotFound(new { message = "Persona not found." });
-
-        if (request.RoleId.HasValue
-            && !await _db.Roles.AnyAsync(r => r.Id == request.RoleId, cancellationToken))
-        {
-            return BadRequest(new { message = "Role not found." });
-        }
 
         var gender = CustomerVoiceCatalog.NormalizeGender(request.Gender);
         persona.Name = request.Name.Trim();
         persona.Title = request.Title.Trim();
         persona.Description = request.Description.Trim();
-        persona.CommunicationStyle = request.CommunicationStyle?.Trim() ?? string.Empty;
         persona.Gender = gender;
         persona.VoiceName = string.IsNullOrWhiteSpace(request.VoiceName)
             ? CustomerVoiceCatalog.VoiceForGender(gender)
             : request.VoiceName.Trim();
-        persona.RoleId = request.RoleId;
         persona.IsActive = request.IsActive;
         await _db.SaveChangesAsync(cancellationToken);
-        await _db.Entry(persona).Reference(p => p.Role).LoadAsync(cancellationToken);
         return Ok(Map(persona));
     }
 
@@ -147,11 +125,8 @@ public class AdminPersonasController : ControllerBase
         Name = p.Name,
         Title = p.Title,
         Description = p.Description,
-        CommunicationStyle = p.CommunicationStyle,
         Gender = p.Gender,
         VoiceName = p.VoiceName,
-        RoleId = p.RoleId,
-        RoleName = p.Role?.Name,
         IsActive = p.IsActive
     };
 }

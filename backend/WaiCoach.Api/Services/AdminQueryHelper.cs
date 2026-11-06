@@ -47,8 +47,7 @@ public static class AdminQueryHelper
 
     public static ParticipantListItemDto ToParticipantListItem(
         User user,
-        IEnumerable<PracticeSession> sessions,
-        IEnumerable<Enrollment> enrollments)
+        IEnumerable<PracticeSession> sessions)
     {
         var sessionList = sessions.ToList();
         var completed = sessionList.Where(s => s.Status == "Completed").ToList();
@@ -57,13 +56,6 @@ public static class AdminQueryHelper
             .Select(s => s.Feedback!.OverallScore)
             .ToList();
 
-        var enrollmentStatuses = enrollments.Select(e => e.Status).Distinct().ToList();
-        var enrollmentStatus = enrollmentStatuses.Count == 0
-            ? "Not enrolled"
-            : enrollmentStatuses.Contains("Enrolled")
-                ? "Enrolled"
-                : string.Join(", ", enrollmentStatuses);
-
         return new ParticipantListItemDto
         {
             Id = user.Id,
@@ -71,7 +63,6 @@ public static class AdminQueryHelper
             Email = user.Email,
             Role = user.Role,
             Team = user.Team,
-            EnrollmentStatus = enrollmentStatus,
             SessionsCompleted = completed.Count,
             AverageScore = scores.Count == 0 ? null : Math.Round(scores.Average(), 1),
             LastSessionAt = sessionList.Count == 0 ? null : sessionList.Max(s => s.StartedAt),
@@ -98,7 +89,6 @@ public static class AdminQueryHelper
             GoldenRules = rules,
             DurationMinutes = scenario.DurationMinutes,
             Status = scenario.Status,
-            CommunicationStyle = scenario.CommunicationStyle,
             PersonaGender = scenario.PersonaGender,
             VoiceName = scenario.VoiceName,
             PersonaId = scenario.PersonaId,

@@ -128,6 +128,31 @@ public class ConversationAiServiceRagTests
         Assert.DoesNotContain("2-5 sentences", capture.Body);
     }
 
+    [Fact]
+    public async Task LongHistory_SendsOnlyRecentTurns_AndKeepsTheLatestUtterance()
+    {
+        var capture = new CaptureHandler();
+        var sut = CreateSut(capture, new RagOptions { Enabled = false }, new FakeKnowledgeRetrievalService());
+        var history = new List<ConversationMessage>();
+        var start = DateTime.UtcNow;
+        for (var i = 0; i < ConversationAiService.RecentHistoryMessageLimit + 5; i++)
+        {
+            history.Add(new ConversationMessage
+            {
+                Id = Guid.NewGuid(),
+                SenderType = i % 2 == 0 ? "User" : "AI",
+                Message = $"turn-{i}",
+                CreatedAt = start.AddSeconds(i)
+            });
+        }
+
+        await sut.GenerateCustomerReplyAsync(SampleScenario(null), history);
+
+        Assert.DoesNotContain("turn-0", capture.Body);
+        Assert.Contains($"turn-{history.Count - 1}", capture.Body);
+        Assert.Contains("Stay completely in character", capture.Body);
+    }
+
     private static ConversationAiService CreateSut(
         CaptureHandler handler,
         RagOptions rag,

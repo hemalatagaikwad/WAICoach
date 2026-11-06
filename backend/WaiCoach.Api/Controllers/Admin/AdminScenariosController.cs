@@ -161,8 +161,7 @@ public class AdminScenariosController : ControllerBase
         }
 
         var hasSessions = await _db.PracticeSessions.AnyAsync(s => s.ScenarioId == id, cancellationToken);
-        var hasEnrollments = await _db.Enrollments.AnyAsync(e => e.ScenarioId == id, cancellationToken);
-        if (hasSessions || hasEnrollments)
+        if (hasSessions)
         {
             scenario.Status = "Inactive";
             await _db.SaveChangesAsync(cancellationToken);
@@ -262,7 +261,6 @@ public class AdminScenariosController : ControllerBase
             request.GoldenRules.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim()).ToList());
         scenario.DurationMinutes = request.DurationMinutes;
         scenario.Status = string.IsNullOrWhiteSpace(request.Status) ? "Active" : request.Status.Trim();
-        scenario.CommunicationStyle = request.CommunicationStyle?.Trim() ?? string.Empty;
         scenario.PersonaGender = gender;
         scenario.VoiceName = string.IsNullOrWhiteSpace(request.VoiceName)
             ? CustomerVoiceCatalog.VoiceForGender(gender)

@@ -26,7 +26,6 @@ WAI Coach supports **text chat**, **browser voice practice**, **Microsoft Teams 
 | --- | --- |
 | **Scenarios** | Create and manage practice scenarios with personas, rubrics, and Golden Rules |
 | **Participants** | Manage learners and bulk import |
-| **Enrollments** | Assign scenarios to participants |
 | **Meetings** | Schedule Teams calendar meetings linked to a scenario |
 | **Sessions & feedback** | Review practice history and evaluation results |
 | **Reports & exports** | Usage summaries and CSV exports |

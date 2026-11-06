@@ -82,6 +82,7 @@ public class ConversationAiService : IConversationAiService
                     (int)response.StatusCode);
             }
 
+            LogTokenUsage(body);
             var text = ExtractAssistantText(body);
             if (string.IsNullOrWhiteSpace(text))
             {
@@ -144,7 +145,7 @@ public class ConversationAiService : IConversationAiService
                 ? "The difficulty is Red, so be challenging, skeptical, and press for specifics."
                 : "The difficulty is Amber, so be reasonably demanding but fair.";
 
-        return
+        var prompt =
             $"{baseInstructions.Trim()}\n{difficultyGuidance}\n\n" +
             $"Your identity:\n" +
             $"- Name: {scenario.PersonaName}\n" +
@@ -152,10 +153,59 @@ public class ConversationAiService : IConversationAiService
             $"- Personality: {scenario.PersonaDescription}\n\n" +
             $"Scenario: {scenario.Name}\n" +
             $"Objective for the employee (do not reveal coaching criteria): {scenario.Objective}\n\n" +
-            BuildAgendaSection(agenda) +
-            (string.IsNullOrWhiteSpace(scenario.SystemPrompt)
-                ? string.Empty
-                : $"Additional scenario guidance:\n{scenario.SystemPrompt}");
+            BuildAgendaSection(agenda);
+
+        return prompt + FormatUniqueScenarioGuidance(prompt, scenario.SystemPrompt);
+    }
+
+    /// <summary>
+    /// Scenario text often repeats the rules already written above. Those exact lines are left out
+    /// of the model request. Any line that is not already in the prompt is still sent.
+    /// </summary>
+    internal static string FormatUniqueScenarioGuidance(string builtPrompt, string? systemPrompt)
+    {
+        if (string.IsNullOrWhiteSpace(systemPrompt))
+        {
+            return string.Empty;
+        }
+
+        var existingLines = new HashSet<string>(
+            builtPrompt.Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0),
+            StringComparer.OrdinalIgnoreCase);
+
+        var kept = new List<string>();
+        foreach (var rawLine in systemPrompt.Replace("\r\n", "\n").Split('\n'))
+        {
+            var line = rawLine.Trim();
+            if (line.Length == 0)
+            {
+                if (kept.Count > 0 && kept[^1].Length > 0)
+                {
+                    kept.Add(string.Empty);
+                }
+
+                continue;
+            }
+
+            if (existingLines.Contains(line))
+            {
+                continue;
+            }
+
+            kept.Add(line);
+        }
+
+        while (kept.Count > 0 && kept[^1].Length == 0)
+        {
+            kept.RemoveAt(kept.Count - 1);
+        }
+
+        if (kept.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        return $"Additional scenario guidance:\n{string.Join('\n', kept)}";
     }
 
     /// <summary>
@@ -256,6 +306,26 @@ public class ConversationAiService : IConversationAiService
         }
     }
 
+    /// <summary>
+    /// Recent turns are enough for the next reply. Older lines stay in the database
+    /// for the transcript and for end-of-session feedback, which still sends the full history.
+    /// </summary>
+    internal const int RecentHistoryMessageLimit = 20;
+
+    internal static IReadOnlyList<ConversationMessage> SelectRecentHistory(
+        IReadOnlyList<ConversationMessage> history)
+    {
+        if (history.Count <= RecentHistoryMessageLimit)
+        {
+            return history;
+        }
+
+        return history
+            .OrderBy(m => m.CreatedAt)
+            .TakeLast(RecentHistoryMessageLimit)
+            .ToList();
+    }
+
     private static List<object> BuildChatMessages(
         string systemPrompt,
         IReadOnlyList<ConversationMessage> history)
@@ -265,7 +335,7 @@ public class ConversationAiService : IConversationAiService
             new { role = "system", content = systemPrompt }
         };
 
-        foreach (var message in history.OrderBy(m => m.CreatedAt))
+        foreach (var message in SelectRecentHistory(history).OrderBy(m => m.CreatedAt))
         {
             messages.Add(new
             {
@@ -284,6 +354,31 @@ public class ConversationAiService : IConversationAiService
         }
 
         return messages;
+    }
+
+    private void LogTokenUsage(string body)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            if (!document.RootElement.TryGetProperty("usage", out var usage))
+            {
+                return;
+            }
+
+            var prompt = usage.TryGetProperty("prompt_tokens", out var promptTokens) ? promptTokens.GetInt32() : 0;
+            var completion = usage.TryGetProperty("completion_tokens", out var completionTokens)
+                ? completionTokens.GetInt32()
+                : 0;
+            _logger.LogInformation(
+                "Conversation LLM tokens prompt={PromptTokens} completion={CompletionTokens}",
+                prompt,
+                completion);
+        }
+        catch (JsonException)
+        {
+            // Usage is optional. A reply without it is still valid.
+        }
     }
 
     private static string? ExtractAssistantText(string body)

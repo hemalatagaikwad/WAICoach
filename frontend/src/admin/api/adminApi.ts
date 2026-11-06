@@ -4,7 +4,6 @@ import type {
   AdminReportSummary,
   AdminScenario,
   AdminSessionListItem,
-  Enrollment,
   PagedResult,
   ParticipantListItem,
   UpsertParticipantRequest,
@@ -198,39 +197,6 @@ export async function exportScenarioUsageCsv(params?: {
   )
 }
 
-export async function getAdminEnrollments(params?: {
-  participantId?: string
-  scenarioId?: string
-  status?: string
-  page?: number
-  pageSize?: number
-}): Promise<PagedResult<Enrollment>> {
-  const { data } = await apiClient.get<PagedResult<Enrollment>>('/api/admin/enrollments', {
-    params,
-  })
-  return data
-}
-
-export async function createAdminEnrollment(body: {
-  participantId: string
-  scenarioId: string
-}): Promise<Enrollment> {
-  const { data } = await apiClient.post<Enrollment>('/api/admin/enrollments', body)
-  return data
-}
-
-export async function updateAdminEnrollment(
-  id: string,
-  status: string,
-): Promise<Enrollment> {
-  const { data } = await apiClient.put<Enrollment>(`/api/admin/enrollments/${id}`, { status })
-  return data
-}
-
-export async function deleteAdminEnrollment(id: string): Promise<void> {
-  await apiClient.delete(`/api/admin/enrollments/${id}`)
-}
-
 export async function deleteAdminParticipant(id: string): Promise<{ softDeleted?: boolean; message?: string } | void> {
   const { data, status } = await apiClient.delete<{ softDeleted?: boolean; message?: string }>(
     `/api/admin/participants/${id}`,
@@ -311,7 +277,6 @@ export async function deleteAdminRole(id: string): Promise<{ softDeleted?: boole
 }
 
 export async function getAdminPersonas(params?: {
-  roleId?: string
   activeOnly?: boolean
   search?: string
 }): Promise<PersonaMaster[]> {

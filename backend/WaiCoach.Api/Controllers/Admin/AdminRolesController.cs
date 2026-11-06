@@ -93,8 +93,7 @@ public class AdminRolesController : ControllerBase
         if (role is null) return NotFound(new { message = "Role not found." });
 
         var inUse =
-            await _db.Personas.AnyAsync(p => p.RoleId == id, cancellationToken)
-            || await _db.Rubrics.AnyAsync(r => r.RoleId == id, cancellationToken)
+            await _db.Rubrics.AnyAsync(r => r.RoleId == id, cancellationToken)
             || await _db.Users.AnyAsync(u => u.Role == role.Name, cancellationToken)
             || await _db.Scenarios.AnyAsync(s => s.Role == role.Name, cancellationToken);
 

@@ -56,7 +56,6 @@ public class ParticipantListItemDto
     public string Email { get; set; } = string.Empty;
     public string Role { get; set; } = string.Empty;
     public string Team { get; set; } = string.Empty;
-    public string EnrollmentStatus { get; set; } = string.Empty;
     public int SessionsCompleted { get; set; }
     public double? AverageScore { get; set; }
     public DateTime? LastSessionAt { get; set; }
@@ -66,7 +65,6 @@ public class ParticipantListItemDto
 public class ParticipantDetailDto : ParticipantListItemDto
 {
     public List<ParticipantSessionSummaryDto> Sessions { get; set; } = new();
-    public List<EnrollmentDto> Enrollments { get; set; } = new();
 }
 
 public class ParticipantSessionSummaryDto
@@ -119,7 +117,6 @@ public class AdminScenarioDto
     public List<string> GoldenRules { get; set; } = new();
     public int? DurationMinutes { get; set; }
     public string Status { get; set; } = "Active";
-    public string CommunicationStyle { get; set; } = string.Empty;
     public string PersonaGender { get; set; } = "Neutral";
     public string? VoiceName { get; set; }
     public Guid? PersonaId { get; set; }
@@ -160,9 +157,6 @@ public class UpsertScenarioRequest
 
     [MaxLength(50)]
     public string Status { get; set; } = "Active";
-
-    [MaxLength(500)]
-    public string CommunicationStyle { get; set; } = string.Empty;
 
     [MaxLength(20)]
     public string PersonaGender { get; set; } = "Neutral";
@@ -222,31 +216,3 @@ public class ScenarioUsageDto
     public double? AverageScore { get; set; }
 }
 
-public class EnrollmentDto
-{
-    public Guid Id { get; set; }
-    public Guid ParticipantId { get; set; }
-    public string ParticipantName { get; set; } = string.Empty;
-    public Guid ScenarioId { get; set; }
-    public string ScenarioName { get; set; } = string.Empty;
-    public string Status { get; set; } = string.Empty;
-    public DateTime EnrolledAt { get; set; }
-}
-
-public class CreateEnrollmentRequest
-{
-    [Required]
-    public Guid ParticipantId { get; set; }
-
-    [Required]
-    public Guid ScenarioId { get; set; }
-}
-
-public class BulkEnrollmentRequest
-{
-    [Required, MinLength(1)]
-    public List<Guid> ParticipantIds { get; set; } = new();
-
-    [Required]
-    public Guid ScenarioId { get; set; }
-}

@@ -95,19 +95,14 @@ public class AdminExportsController : ControllerBase
             sessions = sessions.Where(s => s.StartedAt < end).ToList();
         }
 
-        var enrollments = await _db.Enrollments.AsNoTracking()
-            .Where(e => userIds.Contains(e.UserId))
-            .ToListAsync(cancellationToken);
-
         var sb = new StringBuilder();
-        sb.AppendLine("Id,Name,Email,Role,Team,EnrollmentStatus,SessionsCompleted,AverageScore,LastSessionAt,Status");
+        sb.AppendLine("Id,Name,Email,Role,Team,SessionsCompleted,AverageScore,LastSessionAt,Status");
 
         foreach (var user in users)
         {
             var dto = AdminQueryHelper.ToParticipantListItem(
                 user,
-                sessions.Where(s => s.UserId == user.Id),
-                enrollments.Where(e => e.UserId == user.Id));
+                sessions.Where(s => s.UserId == user.Id));
 
             sb.AppendLine(string.Join(",",
                 Csv(dto.Id.ToString()),
@@ -115,7 +110,6 @@ public class AdminExportsController : ControllerBase
                 Csv(dto.Email),
                 Csv(dto.Role),
                 Csv(dto.Team),
-                Csv(dto.EnrollmentStatus),
                 Csv(dto.SessionsCompleted.ToString(CultureInfo.InvariantCulture)),
                 Csv(dto.AverageScore?.ToString(CultureInfo.InvariantCulture) ?? ""),
                 Csv(dto.LastSessionAt?.ToString("o", CultureInfo.InvariantCulture) ?? ""),

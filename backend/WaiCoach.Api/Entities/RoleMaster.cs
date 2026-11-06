@@ -9,6 +9,5 @@ public class RoleMaster
     /// <summary>Soft-delete flag. False = inactive / archived.</summary>
     public bool IsActive { get; set; } = true;
 
-    public ICollection<Persona> Personas { get; set; } = new List<Persona>();
     public ICollection<Rubric> Rubrics { get; set; } = new List<Rubric>();
 }

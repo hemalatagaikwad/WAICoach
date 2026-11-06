@@ -34,7 +34,6 @@ import {
   createAdminPersona,
   deleteAdminPersona,
   getAdminPersonas,
-  getAdminRoles,
   getAdminVoiceCatalog,
   updateAdminPersona,
 } from '../api/adminApi'
@@ -44,7 +43,6 @@ import type {
   CustomerGenderOption,
   CustomerVoiceOption,
   PersonaMaster,
-  RoleMaster,
   UpsertPersonaRequest,
 } from '../types'
 
@@ -52,19 +50,15 @@ const empty: UpsertPersonaRequest = {
   name: '',
   title: '',
   description: '',
-  communicationStyle: '',
   gender: 'Neutral',
   voiceName: defaultVoiceForGender('Neutral'),
-  roleId: null,
   isActive: true,
 }
 
 export default function PersonasPage() {
   const { showToast } = useToast()
   const [items, setItems] = useState<PersonaMaster[]>([])
-  const [roles, setRoles] = useState<RoleMaster[]>([])
   const [search, setSearch] = useState('')
-  const [roleId, setRoleId] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
@@ -75,10 +69,6 @@ export default function PersonasPage() {
   const [genders, setGenders] = useState<CustomerGenderOption[]>([...CUSTOMER_GENDERS])
   const [voices, setVoices] = useState<CustomerVoiceOption[]>([...CUSTOMER_VOICES])
 
-  useEffect(() => {
-    void getAdminRoles({ activeOnly: true }).then(setRoles).catch(() => setRoles([]))
-  }, [])
-
   const load = useCallback(async () => {
     setLoading(true)
     setError(null)
@@ -86,7 +76,6 @@ export default function PersonasPage() {
       setItems(
         await getAdminPersonas({
           search: search || undefined,
-          roleId: roleId || undefined,
         }),
       )
     } catch (err) {
@@ -95,7 +84,7 @@ export default function PersonasPage() {
     } finally {
       setLoading(false)
     }
-  }, [search, roleId])
+  }, [search])
 
   useEffect(() => {
     void load()
@@ -122,10 +111,8 @@ export default function PersonasPage() {
       name: row.name,
       title: row.title,
       description: row.description,
-      communicationStyle: row.communicationStyle,
       gender: row.gender || 'Neutral',
       voiceName: row.voiceName || defaultVoiceForGender(row.gender || 'Neutral'),
-      roleId: row.roleId,
       isActive: row.isActive,
     })
     setOpen(true)
@@ -138,12 +125,11 @@ export default function PersonasPage() {
     }
     setSaving(true)
     try {
-      const body = { ...form, roleId: form.roleId || null }
       if (editingId) {
-        await updateAdminPersona(editingId, body)
+        await updateAdminPersona(editingId, form)
         showToast('Persona updated.', 'success')
       } else {
-        await createAdminPersona(body)
+        await createAdminPersona(form)
         showToast('Persona created.', 'success')
       }
       setOpen(false)
@@ -190,22 +176,6 @@ export default function PersonasPage() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-          <FormControl size="small" sx={{ minWidth: 180 }}>
-            <InputLabel id="persona-role-filter">Role</InputLabel>
-            <Select
-              labelId="persona-role-filter"
-              label="Role"
-              value={roleId}
-              onChange={(e) => setRoleId(e.target.value)}
-            >
-              <MenuItem value="">All</MenuItem>
-              {roles.map((r) => (
-                <MenuItem key={r.id} value={r.id}>
-                  {r.name}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
         </Stack>
 
         {loading ? (
@@ -221,8 +191,6 @@ export default function PersonasPage() {
                 <TableRow>
                   <TableCell>Name</TableCell>
                   <TableCell>Title</TableCell>
-                  <TableCell>Role</TableCell>
-                  <TableCell>Style</TableCell>
                   <TableCell>Gender</TableCell>
                   <TableCell>Voice</TableCell>
                   <TableCell>Status</TableCell>
@@ -234,8 +202,6 @@ export default function PersonasPage() {
                   <TableRow key={row.id} hover>
                     <TableCell>{row.name}</TableCell>
                     <TableCell>{row.title}</TableCell>
-                    <TableCell>{row.roleName || '—'}</TableCell>
-                    <TableCell sx={{ maxWidth: 180 }}>{row.communicationStyle || '—'}</TableCell>
                     <TableCell>{row.gender || 'Neutral'}</TableCell>
                     <TableCell sx={{ maxWidth: 160 }}>{voiceLabel(row.voiceName)}</TableCell>
                     <TableCell>
@@ -288,11 +254,6 @@ export default function PersonasPage() {
               value={form.description}
               onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
             />
-            <TextField
-              label="Communication style"
-              value={form.communicationStyle}
-              onChange={(e) => setForm((f) => ({ ...f, communicationStyle: e.target.value }))}
-            />
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
               <FormControl fullWidth required>
                 <InputLabel id="persona-gender">Customer gender</InputLabel>
@@ -332,24 +293,6 @@ export default function PersonasPage() {
                 </Select>
               </FormControl>
             </Stack>
-            <FormControl fullWidth>
-              <InputLabel id="persona-role">Role</InputLabel>
-              <Select
-                labelId="persona-role"
-                label="Role"
-                value={form.roleId ?? ''}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, roleId: e.target.value ? String(e.target.value) : null }))
-                }
-              >
-                <MenuItem value="">None</MenuItem>
-                {roles.map((r) => (
-                  <MenuItem key={r.id} value={r.id}>
-                    {r.name}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
             <FormControlLabel
               control={
                 <Switch

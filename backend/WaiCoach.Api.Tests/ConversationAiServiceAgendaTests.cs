@@ -176,6 +176,41 @@ public class ConversationAiServiceAgendaTests
         Assert.Contains("Discuss support ticket backlog", capture.Body);
     }
 
+    [Fact]
+    public async Task DuplicateScenarioLines_AreNotSentTwice_AndUniqueLinesRemain()
+    {
+        var capture = new CaptureHandler();
+        var sut = CreateSut(capture);
+        var scenario = SampleScenario();
+        scenario.SystemPrompt =
+            """
+            Stay completely in character.
+            Do not provide coaching.
+            The customer had a poor experience with a previous vendor.
+            Keep replies short.
+            """;
+
+        await sut.GenerateCustomerReplyAsync(scenario, UserHistory("Hello"));
+
+        Assert.Equal(1, CountOccurrences(capture.Body, "Stay completely in character."));
+        Assert.Equal(1, CountOccurrences(capture.Body, "Do not provide coaching."));
+        Assert.Contains("poor experience with a previous vendor", capture.Body);
+        Assert.Contains("Keep replies short.", capture.Body);
+    }
+
+    private static int CountOccurrences(string text, string value)
+    {
+        var count = 0;
+        var index = 0;
+        while ((index = text.IndexOf(value, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += value.Length;
+        }
+
+        return count;
+    }
+
     private static ConversationAiService CreateSut(CaptureHandler handler)
     {
         return new ConversationAiService(

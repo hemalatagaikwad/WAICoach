@@ -42,7 +42,6 @@ const COLUMNS = [
   'Email',
   'Role',
   'Team',
-  'Enrollment status',
   'Sessions completed',
   'Average score',
   'Last session',
@@ -320,7 +319,6 @@ export default function ParticipantsPage() {
                         <TableCell>{row.email}</TableCell>
                         <TableCell>{row.role}</TableCell>
                         <TableCell>{row.team || '—'}</TableCell>
-                        <TableCell>{row.enrollmentStatus}</TableCell>
                         <TableCell>{row.sessionsCompleted}</TableCell>
                         <TableCell>{row.averageScore ?? '—'}</TableCell>
                         <TableCell>

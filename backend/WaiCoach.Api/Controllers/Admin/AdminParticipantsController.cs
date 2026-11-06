@@ -82,15 +82,10 @@ public class AdminParticipantsController : ControllerBase
             sessions = sessions.Where(s => s.StartedAt < end).ToList();
         }
 
-        var enrollments = await _db.Enrollments.AsNoTracking()
-            .Where(e => userIds.Contains(e.UserId))
-            .ToListAsync(cancellationToken);
-
         var items = users
             .Select(u => AdminQueryHelper.ToParticipantListItem(
                 u,
-                sessions.Where(s => s.UserId == u.Id),
-                enrollments.Where(e => e.UserId == u.Id)))
+                sessions.Where(s => s.UserId == u.Id)))
             .ToList();
 
         return Ok(new PagedResult<ParticipantListItemDto>
@@ -119,13 +114,7 @@ public class AdminParticipantsController : ControllerBase
             .OrderByDescending(s => s.StartedAt)
             .ToListAsync(cancellationToken);
 
-        var enrollments = await _db.Enrollments.AsNoTracking()
-            .Include(e => e.Scenario)
-            .Include(e => e.User)
-            .Where(e => e.UserId == id)
-            .ToListAsync(cancellationToken);
-
-        var summary = AdminQueryHelper.ToParticipantListItem(user, sessions, enrollments);
+        var summary = AdminQueryHelper.ToParticipantListItem(user, sessions);
 
         return Ok(new ParticipantDetailDto
         {
@@ -134,7 +123,6 @@ public class AdminParticipantsController : ControllerBase
             Email = summary.Email,
             Role = summary.Role,
             Team = summary.Team,
-            EnrollmentStatus = summary.EnrollmentStatus,
             SessionsCompleted = summary.SessionsCompleted,
             AverageScore = summary.AverageScore,
             LastSessionAt = summary.LastSessionAt,
@@ -149,8 +137,7 @@ public class AdminParticipantsController : ControllerBase
                 Status = s.Status,
                 OverallScore = s.Feedback?.OverallScore,
                 CustomerSentiment = s.Feedback?.CustomerSentiment
-            }).ToList(),
-            Enrollments = enrollments.Select(MapEnrollment).ToList()
+            }).ToList()
         });
     }
 
@@ -184,7 +171,7 @@ public class AdminParticipantsController : ControllerBase
         _db.Users.Add(user);
         await _db.SaveChangesAsync(cancellationToken);
 
-        var dto = AdminQueryHelper.ToParticipantListItem(user, Array.Empty<PracticeSession>(), Array.Empty<Enrollment>());
+        var dto = AdminQueryHelper.ToParticipantListItem(user, Array.Empty<PracticeSession>());
         return CreatedAtAction(nameof(Get), new { id = user.Id }, dto);
     }
 
@@ -224,11 +211,8 @@ public class AdminParticipantsController : ControllerBase
             .Include(s => s.Feedback)
             .Where(s => s.UserId == id)
             .ToListAsync(cancellationToken);
-        var enrollments = await _db.Enrollments.AsNoTracking()
-            .Where(e => e.UserId == id)
-            .ToListAsync(cancellationToken);
 
-        return Ok(AdminQueryHelper.ToParticipantListItem(user, sessions, enrollments));
+        return Ok(AdminQueryHelper.ToParticipantListItem(user, sessions));
     }
 
     [HttpPost("bulk")]
@@ -267,7 +251,7 @@ public class AdminParticipantsController : ControllerBase
         await _db.SaveChangesAsync(cancellationToken);
 
         return Ok(created
-            .Select(u => AdminQueryHelper.ToParticipantListItem(u, Array.Empty<PracticeSession>(), Array.Empty<Enrollment>()))
+            .Select(u => AdminQueryHelper.ToParticipantListItem(u, Array.Empty<PracticeSession>()))
             .ToList());
     }
 
@@ -292,21 +276,8 @@ public class AdminParticipantsController : ControllerBase
             });
         }
 
-        var enrollments = await _db.Enrollments.Where(e => e.UserId == id).ToListAsync(cancellationToken);
-        _db.Enrollments.RemoveRange(enrollments);
         _db.Users.Remove(user);
         await _db.SaveChangesAsync(cancellationToken);
         return NoContent();
     }
-
-    private static EnrollmentDto MapEnrollment(Enrollment e) => new()
-    {
-        Id = e.Id,
-        ParticipantId = e.UserId,
-        ParticipantName = e.User?.Name ?? string.Empty,
-        ScenarioId = e.ScenarioId,
-        ScenarioName = e.Scenario?.Name ?? string.Empty,
-        Status = e.Status,
-        EnrolledAt = e.EnrolledAt
-    };
 }

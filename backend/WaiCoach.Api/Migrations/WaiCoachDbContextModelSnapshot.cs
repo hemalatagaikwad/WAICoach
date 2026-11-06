@@ -50,46 +50,6 @@ namespace WaiCoach.Api.Migrations
                     b.ToTable("ConversationMessages");
                 });
 
-            modelBuilder.Entity("WaiCoach.Api.Entities.Enrollment", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<DateTime>("EnrolledAt")
-                        .HasColumnType("datetime2");
-
-                    b.Property<Guid>("ScenarioId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(50)
-                        .HasColumnType("nvarchar(50)");
-
-                    b.Property<Guid>("UserId")
-                        .HasColumnType("uniqueidentifier");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("ScenarioId");
-
-                    b.HasIndex("UserId", "ScenarioId")
-                        .IsUnique();
-
-                    b.ToTable("Enrollments");
-
-                    b.HasData(
-                        new
-                        {
-                            Id = new Guid("33333333-3333-3333-3333-333333333333"),
-                            EnrolledAt = new DateTime(2026, 8, 1, 0, 0, 0, 0, DateTimeKind.Utc),
-                            ScenarioId = new Guid("22222222-2222-2222-2222-222222222222"),
-                            Status = "Enrolled",
-                            UserId = new Guid("11111111-1111-1111-1111-111111111111")
-                        });
-                });
-
             modelBuilder.Entity("WaiCoach.Api.Entities.Feedback", b =>
                 {
                     b.Property<Guid>("Id")
@@ -283,13 +243,6 @@ namespace WaiCoach.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<string>("CommunicationStyle")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)")
-                        .HasDefaultValue("");
-
                     b.Property<string>("Description")
                         .IsRequired()
                         .HasMaxLength(1000)
@@ -310,9 +263,6 @@ namespace WaiCoach.Api.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
-                    b.Property<Guid?>("RoleId")
-                        .HasColumnType("uniqueidentifier");
-
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -324,20 +274,16 @@ namespace WaiCoach.Api.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("RoleId");
-
                     b.ToTable("Personas");
 
                     b.HasData(
                         new
                         {
                             Id = new Guid("55555555-5555-5555-5555-555555555555"),
-                            CommunicationStyle = "Supportive, professional, patient",
                             Description = "Supportive, professional, and patient. Cautiously optimistic after a poor prior vendor experience.",
                             Gender = "Male",
                             IsActive = true,
                             Name = "John Smith",
-                            RoleId = new Guid("44444444-4444-4444-4444-444444444444"),
                             Title = "VP of Technology",
                             VoiceName = "en-US-GuyNeural"
                         });
@@ -465,13 +411,6 @@ namespace WaiCoach.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<string>("CommunicationStyle")
-                        .IsRequired()
-                        .ValueGeneratedOnAdd()
-                        .HasMaxLength(500)
-                        .HasColumnType("nvarchar(500)")
-                        .HasDefaultValue("");
-
                     b.Property<string>("Difficulty")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -559,7 +498,6 @@ namespace WaiCoach.Api.Migrations
                         new
                         {
                             Id = new Guid("22222222-2222-2222-2222-222222222222"),
-                            CommunicationStyle = "Supportive, professional, patient",
                             Difficulty = "Green",
                             DurationMinutes = 20,
                             GoldenRules = "[\"Listen before pitching.\",\"Translate the delivery model into business language.\",\"Confirm next steps.\"]",
@@ -652,25 +590,6 @@ namespace WaiCoach.Api.Migrations
                     b.Navigation("Session");
                 });
 
-            modelBuilder.Entity("WaiCoach.Api.Entities.Enrollment", b =>
-                {
-                    b.HasOne("WaiCoach.Api.Entities.Scenario", "Scenario")
-                        .WithMany("Enrollments")
-                        .HasForeignKey("ScenarioId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.HasOne("WaiCoach.Api.Entities.User", "User")
-                        .WithMany("Enrollments")
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("Scenario");
-
-                    b.Navigation("User");
-                });
-
             modelBuilder.Entity("WaiCoach.Api.Entities.Feedback", b =>
                 {
                     b.HasOne("WaiCoach.Api.Entities.PracticeSession", "Session")
@@ -717,16 +636,6 @@ namespace WaiCoach.Api.Migrations
                     b.Navigation("Scenario");
 
                     b.Navigation("User");
-                });
-
-            modelBuilder.Entity("WaiCoach.Api.Entities.Persona", b =>
-                {
-                    b.HasOne("WaiCoach.Api.Entities.RoleMaster", "Role")
-                        .WithMany("Personas")
-                        .HasForeignKey("RoleId")
-                        .OnDelete(DeleteBehavior.SetNull);
-
-                    b.Navigation("Role");
                 });
 
             modelBuilder.Entity("WaiCoach.Api.Entities.PracticeSession", b =>
@@ -798,22 +707,16 @@ namespace WaiCoach.Api.Migrations
 
             modelBuilder.Entity("WaiCoach.Api.Entities.RoleMaster", b =>
                 {
-                    b.Navigation("Personas");
-
                     b.Navigation("Rubrics");
                 });
 
             modelBuilder.Entity("WaiCoach.Api.Entities.Scenario", b =>
                 {
-                    b.Navigation("Enrollments");
-
                     b.Navigation("PracticeSessions");
                 });
 
             modelBuilder.Entity("WaiCoach.Api.Entities.User", b =>
                 {
-                    b.Navigation("Enrollments");
-
                     b.Navigation("PracticeSessions");
                 });
 #pragma warning restore 612, 618

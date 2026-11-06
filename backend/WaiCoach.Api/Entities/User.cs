@@ -12,5 +12,4 @@ public class User
     public string Status { get; set; } = "Active";
 
     public ICollection<PracticeSession> PracticeSessions { get; set; } = new List<PracticeSession>();
-    public ICollection<Enrollment> Enrollments { get; set; } = new List<Enrollment>();
 }

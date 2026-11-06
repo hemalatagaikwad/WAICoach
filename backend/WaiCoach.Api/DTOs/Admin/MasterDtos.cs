@@ -41,11 +41,8 @@ public class PersonaDto
     public string Name { get; set; } = string.Empty;
     public string Title { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
-    public string CommunicationStyle { get; set; } = string.Empty;
     public string Gender { get; set; } = "Neutral";
     public string? VoiceName { get; set; }
-    public Guid? RoleId { get; set; }
-    public string? RoleName { get; set; }
     public bool IsActive { get; set; }
 }
 
@@ -60,16 +57,12 @@ public class UpsertPersonaRequest
     [Required, MaxLength(1000)]
     public string Description { get; set; } = string.Empty;
 
-    [MaxLength(500)]
-    public string CommunicationStyle { get; set; } = string.Empty;
-
     [MaxLength(20)]
     public string Gender { get; set; } = "Neutral";
 
     [MaxLength(100)]
     public string? VoiceName { get; set; }
 
-    public Guid? RoleId { get; set; }
     public bool IsActive { get; set; } = true;
 }
 
@@ -106,8 +99,3 @@ public class DifficultyDto
     public string Description { get; set; } = string.Empty;
 }
 
-public class UpdateEnrollmentRequest
-{
-    [Required, MaxLength(50)]
-    public string Status { get; set; } = "Enrolled";
-}

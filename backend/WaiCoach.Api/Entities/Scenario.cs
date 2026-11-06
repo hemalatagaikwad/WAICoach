@@ -16,7 +16,6 @@ public class Scenario
     public int? DurationMinutes { get; set; }
     /// <summary>Active or Inactive.</summary>
     public string Status { get; set; } = "Active";
-    public string CommunicationStyle { get; set; } = string.Empty;
     /// <summary>Male, Female, or Neutral — customer voice gender for this scenario.</summary>
     public string PersonaGender { get; set; } = "Neutral";
     /// <summary>Optional Azure Speech voice override for the customer persona.</summary>
@@ -29,5 +28,4 @@ public class Scenario
     public Rubric? Rubric { get; set; }
     public KnowledgeBase? KnowledgeBase { get; set; }
     public ICollection<PracticeSession> PracticeSessions { get; set; } = new List<PracticeSession>();
-    public ICollection<Enrollment> Enrollments { get; set; } = new List<Enrollment>();
 }

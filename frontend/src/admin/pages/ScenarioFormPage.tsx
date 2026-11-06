@@ -62,7 +62,6 @@ const emptyForm: UpsertScenarioRequest = {
   goldenRules: [''],
   durationMinutes: 20,
   status: 'Active',
-  communicationStyle: '',
 }
 
 function toForm(data: {
@@ -77,7 +76,6 @@ function toForm(data: {
   goldenRules: string[]
   durationMinutes: number | null
   status: string
-  communicationStyle: string
   personaGender?: string
   voiceName?: string | null
   personaId?: string | null
@@ -98,7 +96,6 @@ function toForm(data: {
     goldenRules: data.goldenRules.length > 0 ? data.goldenRules : [''],
     durationMinutes: data.durationMinutes,
     status: data.status,
-    communicationStyle: data.communicationStyle,
     personaId: data.personaId ?? null,
     rubricId: data.rubricId ?? null,
   }
@@ -220,7 +217,6 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
       personaRole: form.personaRole.trim(),
       personaDescription: form.personaDescription.trim(),
       systemPrompt: form.systemPrompt.trim(),
-      communicationStyle: form.communicationStyle?.trim() || '',
       goldenRules: form.goldenRules.map((r) => r.trim()).filter(Boolean),
       durationMinutes:
         form.durationMinutes === null || form.durationMinutes === undefined
@@ -265,7 +261,7 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
         subtitle={
           mode === 'view'
             ? 'What each field means for the learner and the AI customer.'
-            : 'Role is the learner’s job. Persona role is the customer the AI plays. Active scenarios can be enrolled and scheduled.'
+            : 'Role is the learner’s job. Persona role is the customer the AI plays. Active scenarios can be scheduled.'
         }
         actions={
           <Stack direction="row" spacing={1}>
@@ -380,7 +376,7 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
                 <MenuItem value="Inactive">Inactive</MenuItem>
               </Select>
               <FormHelperText>
-                Active can be enrolled and chosen for a new meeting. Inactive is hidden from those lists.
+                Active can be chosen for a new meeting. Inactive is hidden from those lists.
               </FormHelperText>
             </FormControl>
           </Stack>
@@ -410,7 +406,6 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
                     personaName: persona.name,
                     personaRole: persona.title,
                     personaDescription: persona.description,
-                    communicationStyle: persona.communicationStyle,
                     personaGender: gender,
                     voiceName: persona.voiceName || defaultVoiceForGender(gender),
                   }))
@@ -456,15 +451,6 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
             helperText="Personality and background. The AI uses this as the customer’s character."
             onChange={(e) => setForm((f) => ({ ...f, personaDescription: e.target.value }))}
           />
-          <TextField
-            label="Communication style"
-            fullWidth
-            value={form.communicationStyle}
-            disabled={readOnly}
-            helperText="Saved for reference. Put how the customer should speak in the system prompt."
-            onChange={(e) => setForm((f) => ({ ...f, communicationStyle: e.target.value }))}
-          />
-
           <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
             <FormControl fullWidth required disabled={readOnly}>
               <InputLabel id="scenario-persona-gender">Customer gender</InputLabel>
@@ -600,7 +586,7 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
 
           {!readOnly && (
             <Alert severity="info">
-              Fill Role with the learner’s job and Persona role with the customer’s job. Use Active when the scenario should be available for enrollment and new meetings.
+              Fill Role with the learner’s job and Persona role with the customer’s job. Use Active when the scenario should be available for new meetings.
             </Alert>
           )}
 

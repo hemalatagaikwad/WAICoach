@@ -27,7 +27,6 @@ import RolesPage from './admin/pages/RolesPage'
 import PersonasPage from './admin/pages/PersonasPage'
 import RubricsPage from './admin/pages/RubricsPage'
 import DifficultiesPage from './admin/pages/DifficultiesPage'
-import EnrollmentsPage from './admin/pages/EnrollmentsPage'
 
 export default function App() {
   return (
@@ -72,7 +71,6 @@ export default function App() {
               <Route path="golden-rules" element={<Navigate to="/admin/rubrics" replace />} />
               <Route path="difficulties" element={<DifficultiesPage />} />
               <Route path="participants" element={<ParticipantsPage />} />
-              <Route path="enrollments" element={<EnrollmentsPage />} />
               <Route path="sessions" element={<SessionsPage />} />
               <Route path="meetings" element={<MeetingsPage />} />
               <Route path="feedback" element={<AdminFeedbackListPage />} />

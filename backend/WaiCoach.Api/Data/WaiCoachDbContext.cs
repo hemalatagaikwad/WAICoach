@@ -15,7 +15,6 @@ public class WaiCoachDbContext : DbContext
     public DbSet<PracticeSession> PracticeSessions => Set<PracticeSession>();
     public DbSet<ConversationMessage> ConversationMessages => Set<ConversationMessage>();
     public DbSet<Feedback> Feedbacks => Set<Feedback>();
-    public DbSet<Enrollment> Enrollments => Set<Enrollment>();
     public DbSet<RoleMaster> Roles => Set<RoleMaster>();
     public DbSet<Persona> Personas => Set<Persona>();
     public DbSet<Rubric> Rubrics => Set<Rubric>();
@@ -53,13 +52,8 @@ public class WaiCoachDbContext : DbContext
             entity.Property(e => e.Name).HasMaxLength(200).IsRequired();
             entity.Property(e => e.Title).HasMaxLength(200).IsRequired();
             entity.Property(e => e.Description).HasMaxLength(1000).IsRequired();
-            entity.Property(e => e.CommunicationStyle).HasMaxLength(500).HasDefaultValue(string.Empty);
             entity.Property(e => e.Gender).HasMaxLength(20).HasDefaultValue("Neutral");
             entity.Property(e => e.VoiceName).HasMaxLength(100);
-            entity.HasOne(e => e.Role)
-                .WithMany(r => r.Personas)
-                .HasForeignKey(e => e.RoleId)
-                .OnDelete(DeleteBehavior.SetNull);
         });
 
         modelBuilder.Entity<Rubric>(entity =>
@@ -87,7 +81,6 @@ public class WaiCoachDbContext : DbContext
             entity.Property(e => e.SystemPrompt).IsRequired();
             entity.Property(e => e.GoldenRules).IsRequired();
             entity.Property(e => e.Status).HasMaxLength(50).HasDefaultValue("Active");
-            entity.Property(e => e.CommunicationStyle).HasMaxLength(500).HasDefaultValue(string.Empty);
             entity.Property(e => e.PersonaGender).HasMaxLength(20).HasDefaultValue("Neutral");
             entity.Property(e => e.VoiceName).HasMaxLength(100);
             entity.HasOne(e => e.Persona)
@@ -188,21 +181,6 @@ public class WaiCoachDbContext : DbContext
             entity.Property(e => e.GoldenRulesResult).IsRequired();
         });
 
-        modelBuilder.Entity<Enrollment>(entity =>
-        {
-            entity.HasKey(e => e.Id);
-            entity.Property(e => e.Status).HasMaxLength(50).IsRequired();
-            entity.HasIndex(e => new { e.UserId, e.ScenarioId }).IsUnique();
-            entity.HasOne(e => e.User)
-                .WithMany(u => u.Enrollments)
-                .HasForeignKey(e => e.UserId)
-                .OnDelete(DeleteBehavior.Cascade);
-            entity.HasOne(e => e.Scenario)
-                .WithMany(s => s.Enrollments)
-                .HasForeignKey(e => e.ScenarioId)
-                .OnDelete(DeleteBehavior.Cascade);
-        });
-
         SeedData(modelBuilder);
     }
 
@@ -211,7 +189,6 @@ public class WaiCoachDbContext : DbContext
         var userId = Guid.Parse("11111111-1111-1111-1111-111111111111");
         var user2Id = Guid.Parse("11111111-1111-1111-1111-111111111112");
         var scenarioId = Guid.Parse("22222222-2222-2222-2222-222222222222");
-        var enrollmentId = Guid.Parse("33333333-3333-3333-3333-333333333333");
         var roleId = Guid.Parse("44444444-4444-4444-4444-444444444444");
         var personaId = Guid.Parse("55555555-5555-5555-5555-555555555555");
         var rubricId = Guid.Parse("66666666-6666-6666-6666-666666666666");
@@ -230,10 +207,8 @@ public class WaiCoachDbContext : DbContext
             Name = "John Smith",
             Title = "VP of Technology",
             Description = "Supportive, professional, and patient. Cautiously optimistic after a poor prior vendor experience.",
-            CommunicationStyle = "Supportive, professional, patient",
             Gender = "Male",
             VoiceName = "en-US-GuyNeural",
-            RoleId = roleId,
             IsActive = true
         });
 
@@ -314,20 +289,10 @@ public class WaiCoachDbContext : DbContext
             GoldenRules = goldenRules,
             DurationMinutes = 20,
             Status = "Active",
-            CommunicationStyle = "Supportive, professional, patient",
             PersonaGender = "Male",
             VoiceName = "en-US-GuyNeural",
             PersonaId = personaId,
             RubricId = rubricId
-        });
-
-        modelBuilder.Entity<Enrollment>().HasData(new Enrollment
-        {
-            Id = enrollmentId,
-            UserId = userId,
-            ScenarioId = scenarioId,
-            Status = "Enrolled",
-            EnrolledAt = new DateTime(2026, 8, 1, 0, 0, 0, DateTimeKind.Utc)
         });
     }
 }
