@@ -7,6 +7,7 @@ import { getFeedback } from '../api/waiCoachApi'
 import type { Feedback } from '../types'
 import FeedbackSummary from '../components/FeedbackSummary'
 import GoldenRulesScorecard from '../components/GoldenRulesScorecard'
+import QuestionReviewList from '../components/QuestionReviewList'
 import { isTeamsPath, practiceHomePath } from '../utils/appRoutes'
 
 export default function FeedbackPage() {
@@ -82,6 +83,7 @@ export default function FeedbackPage() {
 
       <FeedbackSummary feedback={feedback} />
       <GoldenRulesScorecard rules={feedback.goldenRules} />
+      <QuestionReviewList reviews={feedback.questionReviews ?? []} />
 
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
         <Button variant="contained" onClick={() => navigate(practiceHomePath(inTeams))}>

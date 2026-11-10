@@ -75,6 +75,12 @@ namespace WaiCoach.Api.Migrations
                     b.Property<int>("OverallScore")
                         .HasColumnType("int");
 
+                    b.Property<string>("QuestionReviewsResult")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("nvarchar(max)")
+                        .HasDefaultValue("[]");
+
                     b.Property<Guid>("SessionId")
                         .HasColumnType("uniqueidentifier");
 
@@ -461,6 +467,13 @@ namespace WaiCoach.Api.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<string>("PracticeType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("RolePlay");
+
                     b.Property<string>("Role")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -508,6 +521,7 @@ namespace WaiCoach.Api.Migrations
                             PersonaId = new Guid("55555555-5555-5555-5555-555555555555"),
                             PersonaName = "John Smith",
                             PersonaRole = "VP of Technology",
+                            PracticeType = "RolePlay",
                             Role = "Project Manager",
                             RubricId = new Guid("66666666-6666-6666-6666-666666666666"),
                             Status = "Active",

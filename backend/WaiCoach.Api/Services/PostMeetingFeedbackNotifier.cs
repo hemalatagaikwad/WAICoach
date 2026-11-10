@@ -221,6 +221,7 @@ public sealed class PostMeetingFeedbackNotifier : IPostMeetingFeedbackNotifier
 
         AppendBulletSection(sb, "Strengths", feedback.Strengths);
         AppendBulletSection(sb, "Improvements", feedback.Improvements);
+        AppendQuestionReviews(sb, feedback.QuestionReviews);
 
         sb.Append("<p><strong>View your full scorecard:</strong></p>");
         sb.Append("<ul>");
@@ -246,6 +247,32 @@ public sealed class PostMeetingFeedbackNotifier : IPostMeetingFeedbackNotifier
         }
 
         sb.Append("</ul>");
+    }
+
+    /// <summary>Interview feedback only. Lists each question with its verdict and reason.</summary>
+    private static void AppendQuestionReviews(StringBuilder sb, IReadOnlyList<QuestionReviewDto> reviews)
+    {
+        if (reviews.Count == 0)
+        {
+            return;
+        }
+
+        sb.Append("<p><strong>Question review:</strong></p><ol>");
+        foreach (var review in reviews)
+        {
+            sb.Append("<li>");
+            sb.Append($"<strong>{WebUtility.HtmlEncode(review.Question)}</strong> ");
+            sb.Append($"&mdash; {WebUtility.HtmlEncode(review.Verdict)}. ");
+            sb.Append(WebUtility.HtmlEncode(review.Reason));
+            if (!string.IsNullOrWhiteSpace(review.BetterAnswer))
+            {
+                sb.Append($"<br/>Stronger answer: {WebUtility.HtmlEncode(review.BetterAnswer)}");
+            }
+
+            sb.Append("</li>");
+        }
+
+        sb.Append("</ol>");
     }
 
     private static string? FirstNonEmpty(params string?[] values)

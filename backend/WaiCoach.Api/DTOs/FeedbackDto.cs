@@ -9,5 +9,7 @@ public class FeedbackDto
     public List<string> Strengths { get; set; } = new();
     public List<string> Improvements { get; set; } = new();
     public List<GoldenRuleResultDto> GoldenRules { get; set; } = new();
+    /// <summary>Interview scenarios only. Empty for role play.</summary>
+    public List<QuestionReviewDto> QuestionReviews { get; set; } = new();
     public DateTime CreatedAt { get; set; }
 }

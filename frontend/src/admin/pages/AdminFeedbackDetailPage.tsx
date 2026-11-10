@@ -5,6 +5,7 @@ import { getApiErrorMessage } from '../../api/client'
 import { getFeedback } from '../../api/waiCoachApi'
 import FeedbackSummary from '../../components/FeedbackSummary'
 import GoldenRulesScorecard from '../../components/GoldenRulesScorecard'
+import QuestionReviewList from '../../components/QuestionReviewList'
 import type { Feedback } from '../../types'
 import {
   AdminPageHeader,
@@ -91,6 +92,7 @@ export default function AdminFeedbackDetailPage() {
       <Stack spacing={2}>
         <FeedbackSummary feedback={feedback} />
         <GoldenRulesScorecard rules={feedback.goldenRules} />
+        <QuestionReviewList reviews={feedback.questionReviews ?? []} />
       </Stack>
     </Box>
   )

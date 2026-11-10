@@ -89,6 +89,9 @@ public static class AdminQueryHelper
             GoldenRules = rules,
             DurationMinutes = scenario.DurationMinutes,
             Status = scenario.Status,
+            PracticeType = string.IsNullOrWhiteSpace(scenario.PracticeType)
+                ? ScenarioPracticeTypes.RolePlay
+                : scenario.PracticeType,
             PersonaGender = scenario.PersonaGender,
             VoiceName = scenario.VoiceName,
             PersonaId = scenario.PersonaId,

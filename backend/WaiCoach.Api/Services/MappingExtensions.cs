@@ -67,6 +67,9 @@ public static class MappingExtensions
         var improvements = JsonSerializer.Deserialize<List<string>>(feedback.Improvements, JsonOptions) ?? new();
         var goldenRules = JsonSerializer.Deserialize<List<GoldenRuleResultDto>>(feedback.GoldenRulesResult, JsonOptions)
                           ?? new();
+        var questionReviews = string.IsNullOrWhiteSpace(feedback.QuestionReviewsResult)
+            ? new List<QuestionReviewDto>()
+            : JsonSerializer.Deserialize<List<QuestionReviewDto>>(feedback.QuestionReviewsResult, JsonOptions) ?? new();
 
         return new FeedbackDto
         {
@@ -77,6 +80,7 @@ public static class MappingExtensions
             Strengths = strengths,
             Improvements = improvements,
             GoldenRules = goldenRules,
+            QuestionReviews = questionReviews,
             CreatedAt = feedback.CreatedAt
         };
     }

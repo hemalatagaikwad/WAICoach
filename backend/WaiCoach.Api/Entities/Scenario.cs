@@ -16,6 +16,8 @@ public class Scenario
     public int? DurationMinutes { get; set; }
     /// <summary>Active or Inactive.</summary>
     public string Status { get; set; } = "Active";
+    /// <summary>RolePlay keeps customer coaching. Interview is interview practice only.</summary>
+    public string PracticeType { get; set; } = ScenarioPracticeTypes.RolePlay;
     /// <summary>Male, Female, or Neutral — customer voice gender for this scenario.</summary>
     public string PersonaGender { get; set; } = "Neutral";
     /// <summary>Optional Azure Speech voice override for the customer persona.</summary>

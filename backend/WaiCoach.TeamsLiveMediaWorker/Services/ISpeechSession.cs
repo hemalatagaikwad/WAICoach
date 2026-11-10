@@ -19,5 +19,5 @@ public interface ISpeechSession : IAsyncDisposable
 
 public interface ISpeechSessionFactory
 {
-    ISpeechSession Create(uint sampleRate = 16000);
+    ISpeechSession Create(uint sampleRate = 16000, int? segmentationSilenceTimeoutMs = null);
 }

@@ -480,7 +480,7 @@ export default function MeetingsPage() {
                 ) : (
                   scenarios.map((s) => (
                     <MenuItem key={s.id} value={s.id}>
-                      {s.name}
+                      {s.practiceType === 'Interview' ? `${s.name} (Interview)` : s.name}
                     </MenuItem>
                   ))
                 )}

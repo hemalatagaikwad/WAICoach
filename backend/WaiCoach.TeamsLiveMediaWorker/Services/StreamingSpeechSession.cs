@@ -24,12 +24,16 @@ public sealed class StreamingSpeechSession : ISpeechSession
 
     public bool IsPlaying { get; set; }
 
-    public StreamingSpeechSession(AzureSpeechOptions options, ILogger logger, uint sampleRate = 16000)
+    public StreamingSpeechSession(
+        AzureSpeechOptions options,
+        ILogger logger,
+        uint sampleRate = 16000,
+        int? segmentationSilenceTimeoutMs = null)
     {
         _logger = logger;
         var config = SpeechConfig.FromSubscription(options.SubscriptionKey, options.Region);
         config.SpeechRecognitionLanguage = options.Language;
-        var silenceMs = Math.Clamp(options.SegmentationSilenceTimeoutMs, 100, 5000);
+        var silenceMs = Math.Clamp(segmentationSilenceTimeoutMs ?? options.SegmentationSilenceTimeoutMs, 100, 5000);
         config.SetProperty(PropertyId.Speech_SegmentationSilenceTimeoutMs, silenceMs.ToString());
 
         var format = AudioStreamFormat.GetWaveFormatPCM(sampleRate, 16, 1);

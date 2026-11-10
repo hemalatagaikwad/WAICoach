@@ -36,6 +36,14 @@ public class FeedbackAiService : IFeedbackAiService
         Do not include markdown fences or commentary outside JSON.
         """;
 
+    private const string InterviewFeedbackSystemPrompt =
+        """
+        You are an evaluator for an interview practice session.
+        You are NOT the interviewer.
+        Analyze the transcript and return ONLY valid JSON.
+        Do not include markdown fences or commentary outside JSON.
+        """;
+
     public FeedbackAiService(
         HttpClient httpClient,
         IOptions<OpenRouterOptions> options,
@@ -55,17 +63,33 @@ public class FeedbackAiService : IFeedbackAiService
     {
         LlmRequestFactory.EnsureConfigured(_azureOpenAI, _options);
 
-        var evaluationUserPrompt = BuildEvaluationUserPrompt(scenario, transcript);
+        var isInterview = ScenarioPracticeTypes.IsInterview(scenario.PracticeType);
+        var questionTurns = isInterview
+            ? InterviewQuestionReview.BuildQuestionTurns(transcript)
+            : new List<InterviewQuestionReview.QuestionTurn>();
+
+        var evaluationUserPrompt = BuildEvaluationUserPrompt(scenario, transcript, questionTurns);
+
+        // Interview feedback returns one verdict per question, so it needs more output room.
+        var maxTokens = isInterview
+            ? Math.Max(LlmRequestFactory.MaxTokens(_azureOpenAI, _options), 3000)
+            : Math.Max(LlmRequestFactory.MaxTokens(_azureOpenAI, _options), 1500);
 
         var payload = LlmRequestFactory.CreateChatPayload(
             _azureOpenAI,
             _options,
             new[]
             {
-                new { role = "system", content = FeedbackSystemPrompt.Trim() },
+                new
+                {
+                    role = "system",
+                    content = (isInterview
+                        ? InterviewFeedbackSystemPrompt
+                        : FeedbackSystemPrompt).Trim()
+                },
                 new { role = "user", content = evaluationUserPrompt }
             },
-            Math.Max(LlmRequestFactory.MaxTokens(_azureOpenAI, _options), 1500));
+            maxTokens);
 
         try
         {
@@ -85,6 +109,8 @@ public class FeedbackAiService : IFeedbackAiService
                     (int)response.StatusCode);
             }
 
+            LogTokenUsage(body, isInterview);
+
             var text = ExtractAssistantText(body);
             if (string.IsNullOrWhiteSpace(text))
             {
@@ -96,6 +122,9 @@ public class FeedbackAiService : IFeedbackAiService
                          ?? throw new ClaudeApiException("Unable to parse OpenRouter feedback JSON.");
 
             Normalize(result);
+            result.QuestionReviews = isInterview
+                ? InterviewQuestionReview.Merge(questionTurns, result.QuestionJudgements)
+                : new List<QuestionReviewDto>();
             return result;
         }
         catch (ClaudeApiException)
@@ -121,7 +150,8 @@ public class FeedbackAiService : IFeedbackAiService
 
     private static string BuildEvaluationUserPrompt(
         Scenario scenario,
-        IReadOnlyList<ConversationMessage> transcript)
+        IReadOnlyList<ConversationMessage> transcript,
+        IReadOnlyList<InterviewQuestionReview.QuestionTurn> questionTurns)
     {
         var goldenRules = JsonSerializer.Deserialize<List<string>>(scenario.GoldenRules) ?? new List<string>();
         var goldenRulesText = string.Join(
@@ -133,6 +163,45 @@ public class FeedbackAiService : IFeedbackAiService
             transcript
                 .OrderBy(m => m.CreatedAt)
                 .Select(m => $"{m.SenderType}: {m.Message}"));
+
+        if (ScenarioPracticeTypes.IsInterview(scenario.PracticeType) && questionTurns.Count > 0)
+        {
+            return BuildInterviewQuestionPrompt(scenario, goldenRulesText, questionTurns);
+        }
+
+        if (ScenarioPracticeTypes.IsInterview(scenario.PracticeType))
+        {
+            return
+                "Evaluate the candidate's answers in this interview practice conversation.\n\n" +
+                $"Scenario: {scenario.Name}\n" +
+                $"Objective: {scenario.Objective}\n" +
+                $"Difficulty: {scenario.Difficulty}\n" +
+                $"Interviewer: {scenario.PersonaName}, {scenario.PersonaRole}\n" +
+                "Golden Rules:\n" +
+                $"{goldenRulesText}\n\n" +
+                "Transcript:\n" +
+                $"{transcriptText}\n\n" +
+                "Return ONLY valid JSON with this exact shape:\n" +
+                "{\n" +
+                "  \"overallScore\": 0,\n" +
+                "  \"customerSentiment\": \"Positive\",\n" +
+                "  \"strengths\": [],\n" +
+                "  \"improvements\": [],\n" +
+                "  \"goldenRules\": [\n" +
+                "    {\n" +
+                "      \"rule\": \"\",\n" +
+                "      \"result\": \"Met\",\n" +
+                "      \"comment\": \"\"\n" +
+                "    }\n" +
+                "  ]\n" +
+                "}\n\n" +
+                "Rules:\n" +
+                "- overallScore must be an integer from 0 to 10.\n" +
+                "- customerSentiment is the interviewer's overall impression and must be one of: Positive, Neutral, Negative.\n" +
+                "- strengths and improvements must be arrays of short strings.\n" +
+                "- goldenRules must include one object for each Golden Rule.\n" +
+                "- result must be one of: Met, Partially Met, Not Met.";
+        }
 
         return
             "Evaluate the Project Manager employee's performance in this conversation with the customer persona.\n\n" +
@@ -166,16 +235,105 @@ public class FeedbackAiService : IFeedbackAiService
             "- result must be one of: Met, Partially Met, Not Met.";
     }
 
+    private static string BuildInterviewQuestionPrompt(
+        Scenario scenario,
+        string goldenRulesText,
+        IReadOnlyList<InterviewQuestionReview.QuestionTurn> questionTurns)
+    {
+        var questionsText = string.Join(
+            Environment.NewLine + Environment.NewLine,
+            questionTurns.Select(turn =>
+                $"Q{turn.Index}. Question: {turn.Question}\n" +
+                $"    Candidate answer: {(turn.LearnerAnswer.Length == 0 ? "(no answer)" : turn.LearnerAnswer)}"));
+
+        return
+            "Grade each of the candidate's answers in this interview practice conversation.\n" +
+            "Each question below was asked once. Repeated questions have already been merged.\n\n" +
+            $"Scenario: {scenario.Name}\n" +
+            $"Objective: {scenario.Objective}\n" +
+            $"Difficulty: {scenario.Difficulty}\n" +
+            $"Interviewer: {scenario.PersonaName}, {scenario.PersonaRole}\n" +
+            "Golden Rules:\n" +
+            $"{goldenRulesText}\n\n" +
+            "Questions and answers:\n" +
+            $"{questionsText}\n\n" +
+            "Return ONLY valid JSON with this exact shape:\n" +
+            "{\n" +
+            "  \"overallScore\": 0,\n" +
+            "  \"customerSentiment\": \"Positive\",\n" +
+            "  \"strengths\": [],\n" +
+            "  \"improvements\": [],\n" +
+            "  \"goldenRules\": [\n" +
+            "    {\n" +
+            "      \"rule\": \"\",\n" +
+            "      \"result\": \"Met\",\n" +
+            "      \"comment\": \"\"\n" +
+            "    }\n" +
+            "  ],\n" +
+            "  \"questionJudgements\": [\n" +
+            "    {\n" +
+            "      \"index\": 1,\n" +
+            "      \"verdict\": \"Correct\",\n" +
+            "      \"reason\": \"\",\n" +
+            "      \"betterAnswer\": \"\"\n" +
+            "    }\n" +
+            "  ]\n" +
+            "}\n\n" +
+            "Rules:\n" +
+            "- overallScore must be an integer from 0 to 10, based mainly on the verdicts in questionJudgements.\n" +
+            "- customerSentiment is the interviewer's overall impression and must be one of: Positive, Neutral, Negative.\n" +
+            "- strengths and improvements must be arrays of short strings.\n" +
+            "- goldenRules must include one object for each Golden Rule. result must be one of: Met, Partially Met, Not Met.\n" +
+            "- questionJudgements must include exactly one object for each numbered question, using its number as index.\n" +
+            "- verdict must be one of: Correct, Partly correct, Incorrect, Unclear, Not answered.\n" +
+            "- Use Unclear when the answer is garbled, cut off, or does not make sense as speech. Do not mark it Incorrect.\n" +
+            "- Use Not answered only when the candidate gave no answer to that question.\n" +
+            "- Judge correctness with general technical knowledge expected of a professional software engineer.\n" +
+            "- reason: one sentence, at most 25 words, saying what was right or what was missing.\n" +
+            "- betterAnswer: the key points a strong answer would include, at most 30 words. Leave it empty when the verdict is Correct.";
+    }
+
     private static void Normalize(ClaudeFeedbackResponse result)
     {
         result.OverallScore = Math.Clamp(result.OverallScore, 0, 10);
         result.Strengths ??= new List<string>();
         result.Improvements ??= new List<string>();
         result.GoldenRules ??= new List<GoldenRuleResultDto>();
+        result.QuestionJudgements ??= new List<QuestionJudgementResponse>();
 
         if (string.IsNullOrWhiteSpace(result.CustomerSentiment))
         {
             result.CustomerSentiment = "Neutral";
+        }
+    }
+
+    /// <summary>
+    /// Logs the token counts for one feedback request. Interview feedback is marked separately so
+    /// the per-question grading cost can be compared with role-play feedback.
+    /// </summary>
+    private void LogTokenUsage(string body, bool interview)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            if (!document.RootElement.TryGetProperty("usage", out var usage))
+            {
+                return;
+            }
+
+            var prompt = usage.TryGetProperty("prompt_tokens", out var promptTokens) ? promptTokens.GetInt32() : 0;
+            var completion = usage.TryGetProperty("completion_tokens", out var completionTokens)
+                ? completionTokens.GetInt32()
+                : 0;
+            _logger.LogInformation(
+                "Feedback LLM tokens interview={Interview} prompt={PromptTokens} completion={CompletionTokens}",
+                interview,
+                prompt,
+                completion);
+        }
+        catch (JsonException)
+        {
+            // Usage is optional. Feedback without it is still valid.
         }
     }
 

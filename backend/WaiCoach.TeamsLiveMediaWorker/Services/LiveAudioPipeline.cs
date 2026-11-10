@@ -105,7 +105,10 @@ public sealed class LiveAudioPipeline
 
         transport.PcmReceived += OnPcm;
 
-        await using var speech = _speechFactory.Create(16000);
+        // Interviews wait longer for a pause so a short silence is not treated as a finished answer.
+        // Role-play meetings keep the configured silence timeout.
+        var interviewSilenceMs = _conversation.IsInterview ? 1400 : (int?)null;
+        await using var speech = _speechFactory.Create(16000, interviewSilenceMs);
         speech.SpeechRecognizing += text =>
         {
             _logger.LogDebug("STT partial transcript ({Length} chars).", text.Length);
@@ -292,6 +295,12 @@ public sealed class LiveAudioPipeline
         {
             try
             {
+                if (_conversation.IsInterview)
+                {
+                    await ReadInterviewTurnsAsync(reader, writer, audio, gate, token).ConfigureAwait(false);
+                    return;
+                }
+
                 await foreach (var transcript in reader.ReadAllAsync(token).ConfigureAwait(false))
                 {
                     await gate.WaitAsync(token).ConfigureAwait(false);
@@ -325,6 +334,89 @@ public sealed class LiveAudioPipeline
                     {
                         _logger.LogWarning(ex, "Could not persist the last learner turn after disconnect.");
                     }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Interview only. Speech fragments that arrive within 1.2 seconds are one answer,
+        /// so a short pause does not make the coach ask the next question.
+        /// </summary>
+        async Task ReadInterviewTurnsAsync(
+            ChannelReader<string> reader,
+            ChannelWriter<PlaybackFrame> writer,
+            ITeamsAudioTransport audio,
+            SemaphoreSlim gate,
+            CancellationToken token)
+        {
+            Task<bool>? waiting = null;
+            var pending = new System.Text.StringBuilder();
+
+            async Task<bool> WaitForTranscriptAsync(TimeSpan? limit)
+            {
+                waiting ??= reader.WaitToReadAsync(token).AsTask();
+                if (limit is null)
+                {
+                    var ready = await waiting.ConfigureAwait(false);
+                    waiting = null;
+                    return ready;
+                }
+
+                var finished = await Task.WhenAny(waiting, Task.Delay(limit.Value, token)).ConfigureAwait(false);
+                if (finished != waiting)
+                {
+                    return false;
+                }
+
+                var available = await waiting.ConfigureAwait(false);
+                waiting = null;
+                return available;
+            }
+
+            void AppendAvailable()
+            {
+                while (reader.TryRead(out var piece))
+                {
+                    if (pending.Length > 0)
+                    {
+                        pending.Append(' ');
+                    }
+
+                    pending.Append(piece.Trim());
+                }
+            }
+
+            while (await WaitForTranscriptAsync(null).ConfigureAwait(false))
+            {
+                AppendAvailable();
+                while (await WaitForTranscriptAsync(TimeSpan.FromMilliseconds(1200)).ConfigureAwait(false))
+                {
+                    AppendAvailable();
+                }
+
+                var transcript = pending.ToString();
+                pending.Clear();
+                if (transcript.Length == 0)
+                {
+                    continue;
+                }
+
+                await gate.WaitAsync(token).ConfigureAwait(false);
+                try
+                {
+                    await HandleTurnAsync(transcript, writer, audio, token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Conversation turn failed. Listening continues.");
+                }
+                finally
+                {
+                    gate.Release();
                 }
             }
         }

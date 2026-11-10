@@ -315,7 +315,7 @@ public sealed class LiveAudioPipelineTests
 
     private sealed class StubSpeechFactory(FakeSpeechSession session) : ISpeechSessionFactory
     {
-        public ISpeechSession Create(uint sampleRate = 16000) => session;
+        public ISpeechSession Create(uint sampleRate = 16000, int? segmentationSilenceTimeoutMs = null) => session;
     }
 
     private sealed class FakeSpeechSession : ISpeechSession

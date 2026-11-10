@@ -81,6 +81,7 @@ public class WaiCoachDbContext : DbContext
             entity.Property(e => e.SystemPrompt).IsRequired();
             entity.Property(e => e.GoldenRules).IsRequired();
             entity.Property(e => e.Status).HasMaxLength(50).HasDefaultValue("Active");
+            entity.Property(e => e.PracticeType).HasMaxLength(20).HasDefaultValue(ScenarioPracticeTypes.RolePlay).IsRequired();
             entity.Property(e => e.PersonaGender).HasMaxLength(20).HasDefaultValue("Neutral");
             entity.Property(e => e.VoiceName).HasMaxLength(100);
             entity.HasOne(e => e.Persona)
@@ -179,6 +180,7 @@ public class WaiCoachDbContext : DbContext
             entity.Property(e => e.Strengths).IsRequired();
             entity.Property(e => e.Improvements).IsRequired();
             entity.Property(e => e.GoldenRulesResult).IsRequired();
+            entity.Property(e => e.QuestionReviewsResult).IsRequired().HasDefaultValue("[]");
         });
 
         SeedData(modelBuilder);
@@ -289,6 +291,7 @@ public class WaiCoachDbContext : DbContext
             GoldenRules = goldenRules,
             DurationMinutes = 20,
             Status = "Active",
+            PracticeType = ScenarioPracticeTypes.RolePlay,
             PersonaGender = "Male",
             VoiceName = "en-US-GuyNeural",
             PersonaId = personaId,

@@ -16,9 +16,10 @@ public sealed class StreamingSpeechSessionFactory : ISpeechSessionFactory
         _loggerFactory = loggerFactory;
     }
 
-    public ISpeechSession Create(uint sampleRate = 16000)
+    public ISpeechSession Create(uint sampleRate = 16000, int? segmentationSilenceTimeoutMs = null)
         => new StreamingSpeechSession(
             _options,
             _loggerFactory.CreateLogger<StreamingSpeechSession>(),
-            sampleRate);
+            sampleRate,
+            segmentationSilenceTimeoutMs);
 }

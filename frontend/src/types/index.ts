@@ -42,6 +42,15 @@ export interface GoldenRuleResult {
   comment: string
 }
 
+export interface QuestionReview {
+  index: number
+  question: string
+  learnerAnswer: string
+  verdict: string
+  reason: string
+  betterAnswer: string
+}
+
 export interface Feedback {
   id: string
   sessionId: string
@@ -50,6 +59,8 @@ export interface Feedback {
   strengths: string[]
   improvements: string[]
   goldenRules: GoldenRuleResult[]
+  /** Interview scenarios only. Missing or empty for role play. */
+  questionReviews?: QuestionReview[]
   createdAt: string
 }
 

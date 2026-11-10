@@ -92,6 +92,12 @@ public class AdminScenariosController : ControllerBase
             return BadRequest(new { message = voiceError });
         }
 
+        var practiceTypeError = ValidatePracticeType(request);
+        if (practiceTypeError is not null)
+        {
+            return BadRequest(new { message = practiceTypeError });
+        }
+
         if (request.KnowledgeBaseId is Guid knowledgeBaseId)
         {
             var kbExists = await _db.KnowledgeBases.AnyAsync(k => k.Id == knowledgeBaseId, cancellationToken);
@@ -129,6 +135,12 @@ public class AdminScenariosController : ControllerBase
         if (voiceError is not null)
         {
             return BadRequest(new { message = voiceError });
+        }
+
+        var practiceTypeError = ValidatePracticeType(request);
+        if (practiceTypeError is not null)
+        {
+            return BadRequest(new { message = practiceTypeError });
         }
 
         if (request.KnowledgeBaseId is Guid knowledgeBaseId)
@@ -246,6 +258,11 @@ public class AdminScenariosController : ControllerBase
         return null;
     }
 
+    private static string? ValidatePracticeType(UpsertScenarioRequest request)
+        => ScenarioPracticeTypes.Normalize(request.PracticeType) is null
+            ? "Practice type must be RolePlay or Interview."
+            : null;
+
     private static Scenario MapToEntity(Scenario scenario, UpsertScenarioRequest request)
     {
         var gender = CustomerVoiceCatalog.NormalizeGender(request.PersonaGender);
@@ -261,6 +278,7 @@ public class AdminScenariosController : ControllerBase
             request.GoldenRules.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim()).ToList());
         scenario.DurationMinutes = request.DurationMinutes;
         scenario.Status = string.IsNullOrWhiteSpace(request.Status) ? "Active" : request.Status.Trim();
+        scenario.PracticeType = ScenarioPracticeTypes.Normalize(request.PracticeType) ?? ScenarioPracticeTypes.RolePlay;
         scenario.PersonaGender = gender;
         scenario.VoiceName = string.IsNullOrWhiteSpace(request.VoiceName)
             ? CustomerVoiceCatalog.VoiceForGender(gender)

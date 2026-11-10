@@ -13,6 +13,115 @@ namespace WaiCoach.Api.Tests;
 public class ConversationAiServiceAgendaTests
 {
     [Fact]
+    public async Task RolePlay_KeepsTheCustomerPromptAndOpening()
+    {
+        var capture = new CaptureHandler();
+        var sut = CreateSut(capture);
+
+        await sut.GenerateCustomerReplyAsync(SampleScenario(), Array.Empty<ConversationMessage>());
+
+        Assert.Contains("Respond only as the customer", capture.Body);
+        Assert.Contains("Please greet me and open the conversation as the customer", capture.Body);
+        Assert.DoesNotContain("open the interview as the interviewer", capture.Body);
+    }
+
+    [Fact]
+    public async Task Interview_UsesInterviewerPrompt_WithoutChangingRolePlayWording()
+    {
+        var capture = new CaptureHandler();
+        var sut = CreateSut(capture);
+        var scenario = SampleScenario();
+        scenario.PracticeType = "Interview";
+
+        await sut.GenerateCustomerReplyAsync(
+            scenario,
+            Array.Empty<ConversationMessage>(),
+            agenda: "Technical question\nPast project");
+
+        Assert.Contains("You are an interviewer", capture.Body);
+        Assert.Contains("Ask one question at a time", capture.Body);
+        Assert.Contains("with the candidate", capture.Body);
+        Assert.Contains("open the interview as the interviewer", capture.Body);
+        Assert.DoesNotContain("Respond only as the customer", capture.Body);
+        Assert.DoesNotContain("with the employee", capture.Body);
+    }
+
+    [Fact]
+    public async Task Interview_RemembersQuestionsFromTheWholeSession()
+    {
+        var capture = new CaptureHandler();
+        var sut = CreateSut(capture);
+        var scenario = SampleScenario();
+        scenario.PracticeType = "Interview";
+        var history = new List<ConversationMessage>
+        {
+            new()
+            {
+                Id = Guid.NewGuid(),
+                SenderType = "AI",
+                Message = "What is a class, and what is an object?",
+                CreatedAt = DateTime.UtcNow.AddMinutes(-2)
+            },
+            new()
+            {
+                Id = Guid.NewGuid(),
+                SenderType = "User",
+                Message = "A class is a blueprint and an object is an instance.",
+                CreatedAt = DateTime.UtcNow.AddMinutes(-1)
+            }
+        };
+
+        await sut.GenerateCustomerReplyAsync(scenario, history);
+
+        Assert.Contains("Questions already asked in this interview", capture.Body);
+        Assert.Contains("What is a class, and what is an object?", capture.Body);
+        Assert.Contains("Do not ask any question in that list again", capture.Body);
+    }
+
+    [Fact]
+    public async Task RolePlay_DoesNotReceiveTheInterviewQuestionList()
+    {
+        var capture = new CaptureHandler();
+        var sut = CreateSut(capture);
+        var history = new List<ConversationMessage>
+        {
+            new()
+            {
+                Id = Guid.NewGuid(),
+                SenderType = "AI",
+                Message = "What is a class, and what is an object?",
+                CreatedAt = DateTime.UtcNow
+            }
+        };
+
+        await sut.GenerateCustomerReplyAsync(SampleScenario(), history);
+
+        Assert.DoesNotContain("Questions already asked in this interview", capture.Body);
+        Assert.Contains("Respond only as the customer", capture.Body);
+    }
+
+    [Fact]
+    public void InterviewReply_ThatMatchesAnEarlierQuestion_IsARepeat()
+    {
+        var history = new List<ConversationMessage>
+        {
+            new()
+            {
+                SenderType = "AI",
+                Message = "What is a class, and what is an object?",
+                CreatedAt = DateTime.UtcNow
+            }
+        };
+
+        Assert.True(ConversationAiService.ReplyRepeatsAskedQuestion(
+            "Sure—what is a class, and what is an object?",
+            history));
+        Assert.False(ConversationAiService.ReplyRepeatsAskedQuestion(
+            "What is encapsulation?",
+            history));
+    }
+
+    [Fact]
     public async Task NoAgenda_PreservesExistingScenarioOnlyPrompt()
     {
         var capture = new CaptureHandler();

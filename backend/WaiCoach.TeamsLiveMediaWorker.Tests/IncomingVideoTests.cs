@@ -328,7 +328,7 @@ public sealed class IncomingVideoDoesNotBlockAudioTests
 
     private sealed class RecordingSpeechFactory(RecordingSpeech session) : ISpeechSessionFactory
     {
-        public ISpeechSession Create(uint sampleRate = 16000) => session;
+        public ISpeechSession Create(uint sampleRate = 16000, int? segmentationSilenceTimeoutMs = null) => session;
     }
 
     private sealed class RecordingSpeech : ISpeechSession

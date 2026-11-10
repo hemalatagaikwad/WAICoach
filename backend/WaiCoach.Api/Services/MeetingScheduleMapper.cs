@@ -19,6 +19,9 @@ public static class MeetingScheduleMapper
             ScheduledAt = DateTime.SpecifyKind(schedule.ScheduledAt, DateTimeKind.Utc),
             ScenarioId = schedule.ScenarioId,
             ScenarioName = schedule.Scenario?.Name ?? string.Empty,
+            PracticeType = string.IsNullOrWhiteSpace(schedule.Scenario?.PracticeType)
+                ? ScenarioPracticeTypes.RolePlay
+                : schedule.Scenario!.PracticeType,
             UserId = schedule.UserId,
             UserName = schedule.User?.Name ?? string.Empty,
             AttendeeEmail = schedule.AttendeeEmail,

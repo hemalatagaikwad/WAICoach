@@ -9,6 +9,8 @@ public class Feedback
     public string Strengths { get; set; } = string.Empty;
     public string Improvements { get; set; } = string.Empty;
     public string GoldenRulesResult { get; set; } = string.Empty;
+    /// <summary>Per-question review for interview scenarios. Empty array for role play.</summary>
+    public string QuestionReviewsResult { get; set; } = "[]";
     public DateTime CreatedAt { get; set; }
 
     public PracticeSession Session { get; set; } = null!;

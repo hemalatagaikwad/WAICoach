@@ -62,6 +62,7 @@ const emptyForm: UpsertScenarioRequest = {
   goldenRules: [''],
   durationMinutes: 20,
   status: 'Active',
+  practiceType: 'RolePlay',
 }
 
 function toForm(data: {
@@ -76,6 +77,7 @@ function toForm(data: {
   goldenRules: string[]
   durationMinutes: number | null
   status: string
+  practiceType?: string
   personaGender?: string
   voiceName?: string | null
   personaId?: string | null
@@ -96,6 +98,7 @@ function toForm(data: {
     goldenRules: data.goldenRules.length > 0 ? data.goldenRules : [''],
     durationMinutes: data.durationMinutes,
     status: data.status,
+    practiceType: data.practiceType === 'Interview' ? 'Interview' : 'RolePlay',
     personaId: data.personaId ?? null,
     rubricId: data.rubricId ?? null,
   }
@@ -223,6 +226,7 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
           ? null
           : Number(form.durationMinutes),
       status: form.status || 'Active',
+      practiceType: form.practiceType === 'Interview' ? 'Interview' : 'RolePlay',
     }
 
     setSaving(true)
@@ -307,10 +311,28 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
                 )}
               </Select>
               <FormHelperText>
-                The learner’s job, such as Project Manager. This is not the customer the AI plays.
+                {form.practiceType === 'Interview'
+                  ? 'The job the candidate is interviewing for. This is not the interviewer the AI plays.'
+                  : 'The learner’s job, such as Project Manager. This is not the customer the AI plays.'}
               </FormHelperText>
             </FormControl>
           </Stack>
+
+          <FormControl fullWidth disabled={readOnly}>
+            <InputLabel id="practice-type-label">Practice type</InputLabel>
+            <Select
+              labelId="practice-type-label"
+              label="Practice type"
+              value={form.practiceType === 'Interview' ? 'Interview' : 'RolePlay'}
+              onChange={(e) => setForm((f) => ({ ...f, practiceType: e.target.value }))}
+            >
+              <MenuItem value="RolePlay">Role play (training and meetings)</MenuItem>
+              <MenuItem value="Interview">Interview practice</MenuItem>
+            </Select>
+            <FormHelperText>
+              Role play is the current training and HR meeting behavior. Interview practice applies only to scenarios set to Interview. Existing scenarios stay role play.
+            </FormHelperText>
+          </FormControl>
 
           <TextField
             label="Objective"
@@ -320,7 +342,11 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
             minRows={2}
             value={form.objective}
             disabled={readOnly}
-            helperText="What the learner should achieve. The AI knows this goal but is told not to coach."
+            helperText={
+              form.practiceType === 'Interview'
+                ? 'What the candidate should demonstrate. The interviewer knows this goal but is told not to coach.'
+                : 'What the learner should achieve. The AI knows this goal but is told not to coach.'
+            }
             onChange={(e) => setForm((f) => ({ ...f, objective: e.target.value }))}
           />
 
@@ -381,9 +407,13 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
             </FormControl>
           </Stack>
 
-          <Typography variant="subtitle1">Customer persona</Typography>
+          <Typography variant="subtitle1">
+            {form.practiceType === 'Interview' ? 'Interviewer' : 'Customer persona'}
+          </Typography>
           <Typography variant="body2" color="text.secondary">
-            This is who the AI becomes. Choosing a persona master fills the customer fields. It does not change Role.
+            {form.practiceType === 'Interview'
+              ? 'This is who the AI becomes. Choosing a persona master fills the interviewer fields. It does not change Role.'
+              : 'This is who the AI becomes. Choosing a persona master fills the customer fields. It does not change Role.'}
           </Typography>
           {!readOnly && (
             <FormControl fullWidth>
@@ -507,7 +537,11 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
             value={form.systemPrompt}
             disabled={readOnly}
             onChange={(e) => setForm((f) => ({ ...f, systemPrompt: e.target.value }))}
-            helperText="Situation, objections, and what the customer already knows. This is added to the AI’s instructions."
+            helperText={
+              form.practiceType === 'Interview'
+                ? 'Interview plan, follow-up style, and what the interviewer already knows. This is added to the AI’s instructions.'
+                : 'Situation, objections, and what the customer already knows. This is added to the AI’s instructions.'
+            }
           />
 
           <Box>
@@ -515,7 +549,9 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
               <Box>
                 <Typography variant="subtitle1">Golden Rules</Typography>
                 <Typography variant="body2" color="text.secondary">
-                  Shown to the learner and used to score feedback. The customer is told not to explain these rules. A rubric replaces this list.
+                  {form.practiceType === 'Interview'
+                    ? 'Shown to the learner and used to score feedback. The interviewer is told not to explain these rules. A rubric replaces this list.'
+                    : 'Shown to the learner and used to score feedback. The customer is told not to explain these rules. A rubric replaces this list.'}
                 </Typography>
               </Box>
               {!readOnly && (

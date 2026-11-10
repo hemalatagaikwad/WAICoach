@@ -117,6 +117,7 @@ public class AdminScenarioDto
     public List<string> GoldenRules { get; set; } = new();
     public int? DurationMinutes { get; set; }
     public string Status { get; set; } = "Active";
+    public string PracticeType { get; set; } = "RolePlay";
     public string PersonaGender { get; set; } = "Neutral";
     public string? VoiceName { get; set; }
     public Guid? PersonaId { get; set; }
@@ -157,6 +158,10 @@ public class UpsertScenarioRequest
 
     [MaxLength(50)]
     public string Status { get; set; } = "Active";
+
+    /// <summary>Blank or RolePlay keeps current training and meeting behavior. Interview is opt-in.</summary>
+    [MaxLength(20)]
+    public string PracticeType { get; set; } = string.Empty;
 
     [MaxLength(20)]
     public string PersonaGender { get; set; } = "Neutral";

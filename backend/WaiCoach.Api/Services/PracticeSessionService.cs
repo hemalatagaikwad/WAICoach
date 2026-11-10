@@ -128,6 +128,7 @@ public class PracticeSessionService : IPracticeSessionService
             Strengths = System.Text.Json.JsonSerializer.Serialize(evaluation.Strengths),
             Improvements = System.Text.Json.JsonSerializer.Serialize(evaluation.Improvements),
             GoldenRulesResult = System.Text.Json.JsonSerializer.Serialize(evaluation.GoldenRules),
+            QuestionReviewsResult = System.Text.Json.JsonSerializer.Serialize(evaluation.QuestionReviews),
             CreatedAt = DateTime.UtcNow
         };
 

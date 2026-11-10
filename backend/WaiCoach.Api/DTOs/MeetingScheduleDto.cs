@@ -7,6 +7,8 @@ public class MeetingScheduleDto
     public DateTime ScheduledAt { get; set; }
     public Guid ScenarioId { get; set; }
     public string ScenarioName { get; set; } = string.Empty;
+    /// <summary>RolePlay or Interview. The live worker uses this only to wait longer during interviews.</summary>
+    public string PracticeType { get; set; } = "RolePlay";
     public Guid UserId { get; set; }
     public string UserName { get; set; } = string.Empty;
     public string? AttendeeEmail { get; set; }

@@ -36,6 +36,7 @@ import type { AdminScenario } from '../types'
 const COLUMNS = [
   'Scenario name',
   'Role',
+  'Practice',
   'Objective',
   'Difficulty',
   'Duration',
@@ -188,6 +189,7 @@ export default function ScenariosPage() {
                   <TableRow key={row.id} hover>
                     <TableCell>{row.name}</TableCell>
                     <TableCell>{row.role}</TableCell>
+                    <TableCell>{row.practiceType === 'Interview' ? 'Interview' : 'Role play'}</TableCell>
                     <TableCell sx={{ maxWidth: 280 }}>{row.objective}</TableCell>
                     <TableCell>
                       <Chip

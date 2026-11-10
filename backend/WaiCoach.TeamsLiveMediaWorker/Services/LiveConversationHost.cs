@@ -33,11 +33,14 @@ public sealed class LiveConversationHost : ILiveConversation
 
     public string? CustomerVoiceName => _customerVoiceName;
 
+    public bool IsInterview { get; private set; }
+
     public void BindToMeeting(Guid meetingId)
     {
         _boundMeetingId = meetingId;
         _sessionId = Guid.Empty;
         _customerVoiceName = null;
+        IsInterview = false;
     }
 
     public async Task AttachExistingMeetingSessionAsync(
@@ -46,6 +49,7 @@ public sealed class LiveConversationHost : ILiveConversation
     {
         BindToMeeting(meetingId);
         var meeting = await _api.GetMeetingAsync(meetingId, cancellationToken);
+        IsInterview = string.Equals(meeting?.PracticeType, "Interview", StringComparison.OrdinalIgnoreCase);
         if (meeting?.SessionId is Guid existing && existing != Guid.Empty)
         {
             _sessionId = existing;

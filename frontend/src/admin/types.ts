@@ -73,6 +73,7 @@ export interface AdminScenario {
   goldenRules: string[]
   durationMinutes: number | null
   status: string
+  practiceType?: string
   personaGender: string
   voiceName?: string | null
   personaId?: string | null
@@ -91,6 +92,7 @@ export interface UpsertScenarioRequest {
   goldenRules: string[]
   durationMinutes?: number | null
   status?: string
+  practiceType?: string
   personaGender?: string
   voiceName?: string | null
   personaId?: string | null

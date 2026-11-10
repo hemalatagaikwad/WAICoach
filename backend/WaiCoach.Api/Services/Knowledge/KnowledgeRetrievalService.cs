@@ -135,11 +135,32 @@ public static class KnowledgePromptBuilder
 {
     public const string CompanyFactsMarker = "Company knowledge the customer would reasonably know";
 
-    public static string AppendCompanyFacts(string systemPrompt, IReadOnlyList<KnowledgeSearchHit>? hits)
+    public static string AppendCompanyFacts(
+        string systemPrompt,
+        IReadOnlyList<KnowledgeSearchHit>? hits,
+        bool asInterviewer = false)
     {
         if (hits is null || hits.Count == 0)
         {
             return systemPrompt;
+        }
+
+        if (asInterviewer)
+        {
+            var interviewBlock = new System.Text.StringBuilder();
+            interviewBlock.AppendLine();
+            interviewBlock.AppendLine();
+            interviewBlock.AppendLine("Company knowledge the interviewer would reasonably know:");
+            interviewBlock.AppendLine("Stay in character. Use these only if they help you ask or answer as the interviewer.");
+            interviewBlock.AppendLine("Do not coach the candidate. Do not mention documents, knowledge bases, or sources.");
+            foreach (var hit in hits)
+            {
+                interviewBlock.AppendLine();
+                interviewBlock.AppendLine($"[{hit.DocumentName} #{hit.ChunkIndex} id={hit.ChunkId}]");
+                interviewBlock.AppendLine(hit.Content);
+            }
+
+            return systemPrompt + interviewBlock;
         }
 
         var block = new System.Text.StringBuilder();

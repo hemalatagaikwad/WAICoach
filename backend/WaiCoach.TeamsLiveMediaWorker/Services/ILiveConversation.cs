@@ -8,6 +8,9 @@ public interface ILiveConversation
 
     string? CustomerVoiceName { get; }
 
+    /// <summary>True only for an interview scenario. Role-play meetings stay on the existing turn timing.</summary>
+    bool IsInterview => false;
+
     Task<ConversationTurnResult?> ReplyToTranscriptAsync(
         string transcript,
         CancellationToken cancellationToken = default);
