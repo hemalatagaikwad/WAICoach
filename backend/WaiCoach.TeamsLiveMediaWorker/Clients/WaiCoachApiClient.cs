@@ -121,7 +121,8 @@ public sealed class WaiCoachApiClient
         {
             SessionId = sessionId,
             UserText = turn.UserMessage?.Message ?? message,
-            AiText = turn.AiMessage?.Message ?? string.Empty
+            AiText = turn.AiMessage?.Message ?? string.Empty,
+            EndsInterview = turn.EndsInterview
         };
     }
 
@@ -242,6 +243,7 @@ public sealed class WaiCoachApiClient
     {
         public MessageRef? UserMessage { get; set; }
         public MessageRef? AiMessage { get; set; }
+        public bool EndsInterview { get; set; }
     }
 
     private sealed class MessageRef

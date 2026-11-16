@@ -143,6 +143,8 @@ public class SessionsController : ControllerBase
                 meetingAgenda);
             await _db.SaveChangesAsync(cancellationToken);
 
+            var endsInterview = await IsInterviewFinishedAsync(session, cancellationToken);
+
             if (!skipTeamsSpeak)
             {
                 try
@@ -158,7 +160,8 @@ public class SessionsController : ControllerBase
             return Ok(new SendMessageResponse
             {
                 UserMessage = userMessage.ToDto(),
-                AiMessage = aiMessage.ToDto()
+                AiMessage = aiMessage.ToDto(),
+                EndsInterview = endsInterview
             });
         }
         catch (ClaudeApiException ex)
@@ -166,6 +169,32 @@ public class SessionsController : ControllerBase
             _logger.LogError(ex, "Failed to generate AI reply for session {SessionId}", id);
             return StatusCode(502, new { message = "Unable to get AI customer response.", detail = ex.Message });
         }
+    }
+
+    /// <summary>
+    /// Interview only: true once every scripted question is asked and the coach has said its closing line.
+    /// Role-play sessions and interviews without a numbered question list always return false.
+    /// </summary>
+    private async Task<bool> IsInterviewFinishedAsync(PracticeSession session, CancellationToken cancellationToken)
+    {
+        if (!ScenarioPracticeTypes.IsInterview(session.Scenario?.PracticeType))
+        {
+            return false;
+        }
+
+        var questions = InterviewFlowPlanner.ParseQuestionList(session.Scenario?.SystemPrompt);
+        if (questions.Count == 0)
+        {
+            return false;
+        }
+
+        var history = await _db.ConversationMessages
+            .AsNoTracking()
+            .Where(m => m.SessionId == session.Id)
+            .OrderBy(m => m.CreatedAt)
+            .ToListAsync(cancellationToken);
+
+        return InterviewFlowPlanner.IsClosingDelivered(questions, history);
     }
 
     [HttpPost("{id:guid}/complete")]

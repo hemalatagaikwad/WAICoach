@@ -39,6 +39,10 @@ internal static class InterviewFlowPlanner
         @"\b(move on|next new question|next question)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex ClosingPattern = new(
+        @"\b(that.{0,2}s all the questions|that is all the questions|thank you for your time|goodbye|good bye)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static readonly Regex TeachingPattern = new(
         @"\b(the correct answer|correct answer is|the right answer is|the answer is)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -63,6 +67,7 @@ internal static class InterviewFlowPlanner
         RepeatCurrent,
         Wait,
         Close,
+        Farewell,
     }
 
     internal sealed record InterviewStep(
@@ -184,7 +189,13 @@ internal static class InterviewFlowPlanner
         var next = progress.NextIndex;
         if (next < 0)
         {
-            return new InterviewStep(InterviewStepKind.Close, null, -1, null);
+            // The closing line is said once. After it, any learner turn gets a short goodbye only.
+            var finished = IsClosingDelivered(items, history);
+            return new InterviewStep(
+                finished ? InterviewStepKind.Farewell : InterviewStepKind.Close,
+                null,
+                -1,
+                null);
         }
 
         var nextQuestion = items[next];
@@ -236,6 +247,26 @@ internal static class InterviewFlowPlanner
             : new InterviewStep(InterviewStepKind.AskNext, currentQuestion, current, nextQuestion);
     }
 
+    /// <summary>
+    /// True when every scripted question has been asked and the latest coach line already is the
+    /// closing line. The interview is over at that point, so the call can end.
+    /// </summary>
+    internal static bool IsClosingDelivered(IReadOnlyList<string> items, IReadOnlyList<ConversationMessage> history)
+    {
+        var progress = ComputeProgress(items, history);
+        if (progress.NextIndex >= 0)
+        {
+            return false;
+        }
+
+        var lastAi = progress.Ordered.LastOrDefault(m => IsAi(m) && !string.IsNullOrWhiteSpace(m.Message));
+        return lastAi is not null && IsClosingLine(lastAi.Message);
+    }
+
+    /// <summary>True when a coach line closes the interview (for example "that's all the questions" or "goodbye").</summary>
+    internal static bool IsClosingLine(string? text)
+        => !string.IsNullOrWhiteSpace(text) && ClosingPattern.IsMatch(text);
+
     /// <summary>Scripted instruction for the model for this turn only.</summary>
     internal static string BuildDirective(InterviewStep step, string? expectedPoints = null)
     {
@@ -278,8 +309,10 @@ internal static class InterviewFlowPlanner
                 $"Your next step: the candidate asked you to repeat or could not hear you. Repeat this question once, word for word, in one short sentence: \"{step.CurrentQuestion}\" Ask nothing else.",
             InterviewStepKind.Wait =>
                 "Your next step: the candidate only acknowledged or paused. Reply with one brief neutral line such as \"Take your time.\" Do not ask a question.",
+            InterviewStepKind.Farewell =>
+                "Your next step: the interview is already finished and goodbye was said. Reply with one short goodbye, for example \"Goodbye.\" Do not ask any question.",
             _ =>
-                "Your next step: all scripted questions have been asked. If you have not yet invited the candidate to ask you one question, do so in one short sentence. If they already asked one, answer it briefly in character. Do not ask any scripted question again.",
+                "Your next step: all scripted questions have been asked. Thank the candidate for their time and say goodbye in one short sentence. Do not ask any question and do not invite further questions.",
         };
     }
 
@@ -309,6 +342,7 @@ internal static class InterviewFlowPlanner
 
                 break;
             case InterviewStepKind.Close:
+            case InterviewStepKind.Farewell:
                 break;
             default:
                 if (!hasQuestion)
@@ -373,7 +407,8 @@ internal static class InterviewFlowPlanner
             InterviewStepKind.Judge => step.NextQuestion ?? "Thank you, that's all the questions I have for today.",
             InterviewStepKind.RepeatCurrent => step.CurrentQuestion ?? "Thank you.",
             InterviewStepKind.Wait => "Take your time.",
-            _ => "Thank you, that's all the questions I have for today.",
+            InterviewStepKind.Farewell => "Thank you for your time today. Goodbye.",
+            _ => "Thank you, that's all the questions I have for today. Goodbye.",
         };
     }
 

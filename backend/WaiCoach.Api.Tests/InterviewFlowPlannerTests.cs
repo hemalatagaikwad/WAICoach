@@ -249,6 +249,47 @@ public class InterviewFlowPlannerTests
     }
 
     [Fact]
+    public void Plan_ClosingLineAlreadySaid_LaterTurnGetsFarewellNotAnotherClose()
+    {
+        var history = InOrder(Items
+            .SelectMany(item => Conversation(("AI", item), ("User", "A complete answer that covers the main idea clearly.")))
+            .Concat(Conversation(
+                ("AI", "Thank you, that's all the questions I have for today. Goodbye."),
+                ("User", "Thanks, bye."))));
+
+        Assert.Equal(InterviewStepKind.Farewell, Plan(Items, history).Kind);
+    }
+
+    [Fact]
+    public void IsClosingDelivered_FalseMidInterview_TrueOnceClosingLineIsSaid()
+    {
+        var midway = Conversation(("AI", Items[0]), ("User", "A complete answer about classes and objects here."));
+        Assert.False(IsClosingDelivered(Items, midway));
+
+        var closed = InOrder(Items
+            .SelectMany(item => Conversation(("AI", item), ("User", "A complete answer that covers the main idea clearly.")))
+            .Concat(Conversation(("AI", "Thank you, that's all the questions I have for today. Goodbye."))));
+        Assert.True(IsClosingDelivered(Items, closed));
+    }
+
+    [Fact]
+    public void IsClosingLine_RecognisesClosingButNotAQuestion()
+    {
+        Assert.True(IsClosingLine("Thank you, that's all the questions I have for today."));
+        Assert.True(IsClosingLine("Goodbye."));
+        Assert.False(IsClosingLine("Could you tell me the difference between joins?"));
+    }
+
+    [Fact]
+    public void FallbackReply_Farewell_IsAShortGoodbye()
+    {
+        var line = FallbackReply(new InterviewStep(InterviewStepKind.Farewell, null, -1, null));
+
+        Assert.True(IsClosingLine(line));
+        Assert.DoesNotContain("?", line);
+    }
+
+    [Fact]
     public void IsAcceptableReply_RejectsStockMoveOnPhrase()
     {
         var step = new InterviewStep(InterviewStepKind.AskNext, null, -1, Items[1]);
@@ -440,6 +481,19 @@ public class InterviewFlowPlannerTests
             Id = Guid.NewGuid(),
             SenderType = turn.Sender,
             Message = turn.Text,
+            CreatedAt = start.AddSeconds(i)
+        }).ToList();
+    }
+
+    /// <summary>Gives a combined history strictly increasing timestamps, so several Conversation() calls keep their order.</summary>
+    private static List<ConversationMessage> InOrder(IEnumerable<ConversationMessage> messages)
+    {
+        var start = DateTime.UtcNow.AddHours(-1);
+        return messages.Select((m, i) => new ConversationMessage
+        {
+            Id = m.Id,
+            SenderType = m.SenderType,
+            Message = m.Message,
             CreatedAt = start.AddSeconds(i)
         }).ToList();
     }

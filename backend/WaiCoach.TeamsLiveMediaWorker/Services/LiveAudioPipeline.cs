@@ -16,10 +16,20 @@ public sealed class LiveAudioPipeline
     private const int MinUtteranceCharacters = 2;
     private const int TtsTimeoutSeconds = 45;
 
+    // Interview pauses: a learner may stop to think. Speech stays one answer until this much silence,
+    // and fragments that arrive within the merge window still join the same answer.
+    private const int InterviewSilenceTimeoutMs = 2500;
+    private const int InterviewFragmentWindowMs = 2000;
+
     private static readonly string[] EndPhrases =
     [
         "end meeting", "end the meeting", "that's all", "thats all",
         "goodbye", "good bye", "finish", "complete the meeting", "hang up"
+    ];
+
+    private static readonly string[] PoliteWords =
+    [
+        "ok", "okay", "alright", "so", "yes", "yeah", "thank you", "thanks", "um", "uh"
     ];
 
     private readonly ISpeechSessionFactory _speechFactory;
@@ -107,7 +117,7 @@ public sealed class LiveAudioPipeline
 
         // Interviews wait longer for a pause so a short silence is not treated as a finished answer.
         // Role-play meetings keep the configured silence timeout.
-        var interviewSilenceMs = _conversation.IsInterview ? 1400 : (int?)null;
+        var interviewSilenceMs = _conversation.IsInterview ? InterviewSilenceTimeoutMs : (int?)null;
         await using var speech = _speechFactory.Create(16000, interviewSilenceMs);
         speech.SpeechRecognizing += text =>
         {
@@ -339,7 +349,7 @@ public sealed class LiveAudioPipeline
         }
 
         /// <summary>
-        /// Interview only. Speech fragments that arrive within 1.2 seconds are one answer,
+        /// Interview only. Speech fragments that arrive within the merge window are one answer,
         /// so a short pause does not make the coach ask the next question.
         /// </summary>
         async Task ReadInterviewTurnsAsync(
@@ -389,7 +399,7 @@ public sealed class LiveAudioPipeline
             while (await WaitForTranscriptAsync(null).ConfigureAwait(false))
             {
                 AppendAvailable();
-                while (await WaitForTranscriptAsync(TimeSpan.FromMilliseconds(1200)).ConfigureAwait(false))
+                while (await WaitForTranscriptAsync(TimeSpan.FromMilliseconds(InterviewFragmentWindowMs)).ConfigureAwait(false))
                 {
                     AppendAvailable();
                 }
@@ -428,35 +438,46 @@ public sealed class LiveAudioPipeline
             await _conversation.ReplyToTranscriptAsync(transcript, timeout.Token).ConfigureAwait(false);
         }
 
+        async Task EndCallAsync()
+        {
+            if (Interlocked.Exchange(ref callEnded, 1) != 0)
+            {
+                return;
+            }
+
+            transcripts.Writer.TryComplete();
+            try
+            {
+                if (_hangUp is not null)
+                {
+                    await _hangUp().ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Hang-up at the end of the live call failed.");
+            }
+
+            linked.Cancel();
+        }
+
         async Task HandleTurnAsync(
             string transcript,
             ChannelWriter<PlaybackFrame> writer,
             ITeamsAudioTransport audio,
             CancellationToken token)
         {
-            if (IsEndPhrase(transcript))
+            // Interviews only hang up when the whole answer is a goodbye, so "finished" or
+            // "that's all I know about caching" inside an answer does not end the call.
+            var endsCall = _conversation.IsInterview
+                ? IsWholeEndPhrase(transcript)
+                : IsEndPhrase(transcript);
+            if (endsCall)
             {
                 _logger.LogInformation(
                     "Learner said an end phrase ({Transcript}); ending the live call so feedback can be generated.",
                     transcript);
-                if (Interlocked.Exchange(ref callEnded, 1) == 0)
-                {
-                    transcripts.Writer.TryComplete();
-                    try
-                    {
-                        if (_hangUp is not null)
-                        {
-                            await _hangUp().ConfigureAwait(false);
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning(ex, "Hang-up after the learner end phrase failed.");
-                    }
-
-                    linked.Cancel();
-                }
-
+                await EndCallAsync().ConfigureAwait(false);
                 return;
             }
 
@@ -497,6 +518,13 @@ public sealed class LiveAudioPipeline
                 turn.AiText.Length);
 
             await SpeakTextAsync(turn.AiText, writer, audio, token).ConfigureAwait(false);
+
+            // Interview only: the closing line has been spoken, so the call ends here.
+            if (turn.EndsInterview && _conversation.IsInterview)
+            {
+                _logger.LogInformation("Interview finished; ending the live call after the closing line.");
+                await EndCallAsync().ConfigureAwait(false);
+            }
         }
 
         async Task SpeakOpeningAsync(
@@ -787,6 +815,41 @@ public sealed class LiveAudioPipeline
 
         var value = text.Trim().ToLowerInvariant();
         return EndPhrases.Any(p => value.Contains(p, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Interview hang-up check: the utterance must be only an end phrase, optionally wrapped in
+    /// polite filler such as "okay" or "thank you" (for example "okay, goodbye" or "that's all, thanks").
+    /// </summary>
+    internal static bool IsWholeEndPhrase(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        var normalized = text.Trim().ToLowerInvariant().Replace(',', ' ').Trim(' ', '.', '!', '?');
+        var value = string.Join(' ', normalized.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        var stripped = true;
+        while (stripped && value.Length > 0)
+        {
+            stripped = false;
+            foreach (var word in PoliteWords)
+            {
+                if (value.StartsWith(word + " ", StringComparison.Ordinal))
+                {
+                    value = value[(word.Length + 1)..].Trim(' ', '.', '!', '?', ',');
+                    stripped = true;
+                }
+                else if (value.EndsWith(" " + word, StringComparison.Ordinal))
+                {
+                    value = value[..^(word.Length + 1)].Trim(' ', '.', '!', '?', ',');
+                    stripped = true;
+                }
+            }
+        }
+
+        return EndPhrases.Any(p => string.Equals(value, p, StringComparison.Ordinal));
     }
 
     internal static bool HasVoiceEnergy(byte[] pcm, double rmsThreshold = 1400)

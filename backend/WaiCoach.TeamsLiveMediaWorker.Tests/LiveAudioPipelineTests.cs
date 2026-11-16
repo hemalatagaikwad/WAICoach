@@ -139,6 +139,60 @@ public sealed class LiveAudioPipelineTests
         Assert.False(LiveAudioPipeline.IsEndPhrase("Let's start the kickoff."));
     }
 
+    [Theory]
+    [InlineData("goodbye")]
+    [InlineData("okay, goodbye")]
+    [InlineData("Thank you, goodbye.")]
+    [InlineData("that's all, thanks")]
+    [InlineData("finish")]
+    public void WholeEndPhrase_EndsInterview(string text)
+    {
+        Assert.True(LiveAudioPipeline.IsWholeEndPhrase(text));
+    }
+
+    [Theory]
+    [InlineData("I finished the request pipeline in middleware.")]
+    [InlineData("The middleware finishes the request before the response is sent.")]
+    [InlineData("That's all I know about caching, so I would use Redis.")]
+    [InlineData("I would say goodbye to the old endpoint and version the new one.")]
+    public void AnswerContainingEndWord_DoesNotEndInterview(string text)
+    {
+        Assert.False(LiveAudioPipeline.IsWholeEndPhrase(text));
+    }
+
+    [Fact]
+    public async Task InterviewClosingLine_HangsUpAfterSpeaking()
+    {
+        var speech = new FakeSpeechSession();
+        var conversation = new FakeConversation
+        {
+            IsInterview = true,
+            Reply = "Thank you, that's all the questions I have for today. Goodbye.",
+            ReplyEndsInterview = true,
+        };
+        var transport = new FakeTeamsAudioTransport();
+        var hungUp = 0;
+        var pipeline = CreatePipeline(
+            speech,
+            conversation,
+            new FakeTts(),
+            hangUp: () =>
+            {
+                Interlocked.Exchange(ref hungUp, 1);
+                transport.Detach();
+                return Task.CompletedTask;
+            });
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var running = pipeline.RunAsync(transport, cts.Token);
+
+        await WaitUntilAsync(() => speech.Started, cts.Token);
+        speech.RaiseFinal("Here is my answer about index design and query plans.");
+        await running.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(1, conversation.Calls);
+        Assert.Equal(1, hungUp);
+    }
+
     [Fact]
     public async Task EndPhrase_HangsUpWithoutCallingAi()
     {
@@ -376,6 +430,8 @@ public sealed class LiveAudioPipelineTests
         public TimeSpan Delay { get; set; }
         public string? LastTranscript { get; private set; }
         public string Reply { get; set; } = "Hello from the customer.";
+        public bool IsInterview { get; set; }
+        public bool ReplyEndsInterview { get; set; }
 
         public async Task<ConversationTurnResult?> ReplyToTranscriptAsync(
             string transcript,
@@ -396,7 +452,8 @@ public sealed class LiveAudioPipelineTests
                 {
                     SessionId = SessionId,
                     UserText = transcript,
-                    AiText = Reply
+                    AiText = Reply,
+                    EndsInterview = ReplyEndsInterview,
                 };
             }
             finally
