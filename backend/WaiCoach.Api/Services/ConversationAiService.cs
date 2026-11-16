@@ -69,7 +69,11 @@ public class ConversationAiService : IConversationAiService
 
         if (step is not null)
         {
-            conversationPrompt += "\n\n" + InterviewFlowPlanner.BuildDirective(step);
+            var expectedPoints = InterviewFlowPlanner.ParseExpectedPoints(scenario.SystemPrompt);
+            var currentPoints = step.CurrentIndex >= 0 && step.CurrentIndex < expectedPoints.Count
+                ? expectedPoints[step.CurrentIndex]
+                : null;
+            conversationPrompt += "\n\n" + InterviewFlowPlanner.BuildDirective(step, currentPoints);
         }
 
         var systemPrompt = KnowledgePromptBuilder.AppendCompanyFacts(
@@ -276,7 +280,11 @@ public class ConversationAiService : IConversationAiService
                 : $"Objective for the employee (do not reveal coaching criteria): {scenario.Objective}\n\n") +
             BuildAgendaSection(agenda, interview);
 
-        return prompt + FormatUniqueScenarioGuidance(prompt, scenario.SystemPrompt);
+        // Interview key points ("Expected:" lines) are private. They go only into the directive for the question being judged.
+        var guidance = interview
+            ? InterviewFlowPlanner.StripExpectedPoints(scenario.SystemPrompt)
+            : scenario.SystemPrompt;
+        return prompt + FormatUniqueScenarioGuidance(prompt, guidance);
     }
 
     /// <summary>
@@ -534,7 +542,7 @@ public class ConversationAiService : IConversationAiService
             {
                 role = "user",
                 content = interview
-                    ? "Please greet me and open the interview as the interviewer. Ask one opening question."
+                    ? "Please greet me and open the interview as the interviewer. Ask me to briefly introduce myself before any technical question."
                     : "Please greet me and open the conversation as the customer."
             });
         }

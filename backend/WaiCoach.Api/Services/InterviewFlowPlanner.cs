@@ -19,6 +19,14 @@ internal static class InterviewFlowPlanner
         @"^\s*\d{1,2}[.)]\s+(.+?)\s*$",
         RegexOptions.Multiline | RegexOptions.CultureInvariant);
 
+    private static readonly Regex IntroSkipPattern = new(
+        @"\b(move on|ask me|ask the question|ask something|please ask|ask the first question)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex ExpectedLinePattern = new(
+        @"^\s*expected\s*:\s*(.+?)\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static readonly Regex AdvancePattern = new(
         @"\b(move on|next question|next one|ask me|ask the question|ask something|please ask|start|ready|continue)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -29,6 +37,10 @@ internal static class InterviewFlowPlanner
 
     private static readonly Regex StockPhrasePattern = new(
         @"\b(move on|next new question|next question)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly Regex TeachingPattern = new(
+        @"\b(the correct answer|correct answer is|the right answer is|the answer is)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly HashSet<string> StopWords = new(StringComparer.Ordinal)
@@ -42,9 +54,12 @@ internal static class InterviewFlowPlanner
 
     internal enum InterviewStepKind
     {
+        Greet,
+        Introduce,
         AskFirst,
         AskNext,
         FollowUp,
+        Judge,
         RepeatCurrent,
         Wait,
         Close,
@@ -84,6 +99,58 @@ internal static class InterviewFlowPlanner
     }
 
     /// <summary>
+    /// Key points for each numbered question, taken from an "Expected:" line placed under that question.
+    /// The list lines up with <see cref="ParseQuestionList"/>. A question without an Expected line has null.
+    /// </summary>
+    internal static List<string?> ParseExpectedPoints(string? scenarioPrompt)
+    {
+        var points = new List<string?>();
+        if (string.IsNullOrWhiteSpace(scenarioPrompt))
+        {
+            return points;
+        }
+
+        foreach (var line in scenarioPrompt.Replace("\r\n", "\n").Split('\n'))
+        {
+            if (NumberedQuestionLine.IsMatch(line))
+            {
+                if (points.Count < MaxQuestions)
+                {
+                    points.Add(null);
+                }
+
+                continue;
+            }
+
+            var match = ExpectedLinePattern.Match(line);
+            if (match.Success && points.Count > 0)
+            {
+                points[^1] = match.Groups[1].Value.Trim();
+            }
+        }
+
+        return points;
+    }
+
+    /// <summary>
+    /// Removes the Expected lines from the prompt text sent to the model in general guidance. The key
+    /// points are passed only for the question being judged, so they are never listed for every question.
+    /// </summary>
+    internal static string? StripExpectedPoints(string? scenarioPrompt)
+    {
+        if (string.IsNullOrWhiteSpace(scenarioPrompt))
+        {
+            return scenarioPrompt;
+        }
+
+        var kept = scenarioPrompt
+            .Replace("\r\n", "\n")
+            .Split('\n')
+            .Where(line => !ExpectedLinePattern.IsMatch(line));
+        return string.Join('\n', kept);
+    }
+
+    /// <summary>
     /// Decides the next step from the whole session. A scripted question counts as asked when an
     /// AI message matches it by key words, so paraphrases such as "Could you tell me the difference
     /// between INNER JOIN and LEFT JOIN?" are not treated as new questions.
@@ -93,7 +160,25 @@ internal static class InterviewFlowPlanner
         var progress = ComputeProgress(items, history);
         if (!progress.AnyAiMessage)
         {
-            return new InterviewStep(InterviewStepKind.AskFirst, null, -1, items[0]);
+            return new InterviewStep(InterviewStepKind.Greet, null, -1, items[0]);
+        }
+
+        // Introduction phase: the coach has greeted, but no scripted question has been asked yet.
+        // The first scripted question waits until the candidate has introduced themselves.
+        if (progress.Asked.All(asked => !asked))
+        {
+            if (!IsUser(progress.Ordered[^1]))
+            {
+                return new InterviewStep(InterviewStepKind.Introduce, null, -1, items[0]);
+            }
+
+            var introText = progress.Ordered[^1].Message.Trim();
+            var introWords = WordCount(introText);
+            var introduced = introWords >= 4 && !InterviewQuestionReview.IsNonAnswer(introText);
+            var skipIntro = introWords <= 12 && IntroSkipPattern.IsMatch(introText);
+            return introduced || skipIntro
+                ? new InterviewStep(InterviewStepKind.AskFirst, null, -1, items[0])
+                : new InterviewStep(InterviewStepKind.Introduce, null, -1, items[0]);
         }
 
         var next = progress.NextIndex;
@@ -124,32 +209,67 @@ internal static class InterviewFlowPlanner
             return new InterviewStep(InterviewStepKind.RepeatCurrent, currentQuestion, current, nextQuestion);
         }
 
+        // Messages after the current question. The last one is the candidate's reply being handled now.
         var afterCurrent = ordered.Skip(progress.CurrentPosition + 1).ToList();
-        var answeredSubstantively = afterCurrent.Any(m => IsUser(m) && IsSubstantive(m.Message));
+        var answeredBefore = afterCurrent.Take(afterCurrent.Count - 1).Any(m => IsUser(m) && IsSubstantive(m.Message));
         var followUpUsed = afterCurrent.Any(m => IsAi(m) && m.Message.Contains('?'));
 
         if (InterviewQuestionReview.IsNonAnswer(last) || words <= 2)
         {
-            return answeredSubstantively
+            return answeredBefore
                 ? new InterviewStep(InterviewStepKind.AskNext, currentQuestion, current, nextQuestion)
                 : new InterviewStep(InterviewStepKind.Wait, currentQuestion, current, nextQuestion);
         }
 
-        if (words >= 6 || followUpUsed || answeredSubstantively)
+        if (words >= 6)
         {
-            return new InterviewStep(InterviewStepKind.AskNext, currentQuestion, current, nextQuestion);
+            // First real answer to this question: the coach judges it and either probes or moves on.
+            // After a probe has been asked and answered, the coach moves on.
+            return !followUpUsed && !answeredBefore
+                ? new InterviewStep(InterviewStepKind.Judge, currentQuestion, current, nextQuestion)
+                : new InterviewStep(InterviewStepKind.AskNext, currentQuestion, current, nextQuestion);
         }
 
-        return new InterviewStep(InterviewStepKind.FollowUp, currentQuestion, current, nextQuestion);
+        // Short answer (3 to 5 words): one follow-up on the same question, then move on.
+        return !followUpUsed && !answeredBefore
+            ? new InterviewStep(InterviewStepKind.FollowUp, currentQuestion, current, nextQuestion)
+            : new InterviewStep(InterviewStepKind.AskNext, currentQuestion, current, nextQuestion);
     }
 
     /// <summary>Scripted instruction for the model for this turn only.</summary>
-    internal static string BuildDirective(InterviewStep step)
+    internal static string BuildDirective(InterviewStep step, string? expectedPoints = null)
     {
+        var hasPoints = !string.IsNullOrWhiteSpace(expectedPoints);
+
+        if (step.Kind == InterviewStepKind.Judge)
+        {
+            var judge = hasPoints
+                ? $"Your next step: the candidate has just answered this question: \"{step.CurrentQuestion}\" " +
+                  $"Judge the answer against these key points, which are private: {expectedPoints}. " +
+                  "Never read the key points out or reveal them. " +
+                  $"If the answer covers the main points, give a brief neutral reaction (at most three words, and do not say it is correct if it is not), then ask this next question instead: \"{step.NextQuestion}\" " +
+                  "If it misses a key point or is only a definition, ask one short probing question that asks for the missing point in plain words, without naming the answer, and ask nothing else. "
+                : $"Your next step: the candidate has just answered this question: \"{step.CurrentQuestion}\" Judge the answer. " +
+                  $"If it is correct and reasonably complete, give a brief neutral reaction (at most three words, and do not say it is correct if it is not), then ask this next question instead: \"{step.NextQuestion}\" " +
+                  "If it is wrong, incomplete, or only a definition, ask one short probing question about the missing part of the same question, for example asking for one example, and ask nothing else. ";
+            return judge + "Never reveal or teach the correct answer. Do not say you will move on. Do not repeat any earlier question.";
+        }
+
+        if (step.Kind == InterviewStepKind.FollowUp && hasPoints)
+        {
+            return
+                $"Your next step: the candidate's last answer was short. Ask one brief follow-up about this question, aimed at the missing key point, in one sentence, without naming the answer: \"{step.CurrentQuestion}\" " +
+                $"Key points, which are private: {expectedPoints}. Do not ask a new question and do not repeat that question word for word.";
+        }
+
         return step.Kind switch
         {
+            InterviewStepKind.Greet =>
+                "Your next step: this is the start of the interview. Greet the candidate in one short sentence as the interviewer, then ask them to briefly introduce themselves in their own words, for example their name and recent work. Do not ask any technical question yet.",
+            InterviewStepKind.Introduce =>
+                "Your next step: the candidate has not introduced themselves yet. Politely ask them once more to briefly introduce themselves in their own words, for example their name and recent work. Do not ask any technical question yet.",
             InterviewStepKind.AskFirst =>
-                $"Your next step: open the interview in one short sentence, then ask this first question in plain words: \"{step.NextQuestion}\" Ask nothing else.",
+                $"Your next step: the candidate has introduced themselves. Briefly acknowledge it in one short phrase, then ask this first question in plain words: \"{step.NextQuestion}\" Ask nothing else.",
             InterviewStepKind.AskNext =>
                 $"Your next step: ask this interview question now, in one short sentence, in plain words: \"{step.NextQuestion}\" You may react first in at most three words, such as \"Thanks.\" Ask nothing else. Do not mention moving on or a next question.",
             InterviewStepKind.FollowUp =>
@@ -199,9 +319,21 @@ internal static class InterviewFlowPlanner
                 break;
         }
 
+        if (step.Kind == InterviewStepKind.Judge && TeachingPattern.IsMatch(reply))
+        {
+            return false;
+        }
+
+        // Before the introduction, no scripted question may be asked.
+        if (step.Kind is InterviewStepKind.Greet or InterviewStepKind.Introduce
+            && items.Any(item => Covers(Stems(item), Stems(reply))))
+        {
+            return false;
+        }
+
         var progress = ComputeProgress(items, history);
         var replyStems = Stems(reply);
-        var allowedIndex = step.Kind is InterviewStepKind.FollowUp or InterviewStepKind.RepeatCurrent
+        var allowedIndex = step.Kind is InterviewStepKind.FollowUp or InterviewStepKind.RepeatCurrent or InterviewStepKind.Judge
             ? step.CurrentIndex
             : -1;
 
@@ -231,9 +363,14 @@ internal static class InterviewFlowPlanner
     {
         return step.Kind switch
         {
-            InterviewStepKind.AskFirst => $"Let's begin. {step.NextQuestion}",
+            InterviewStepKind.Greet =>
+                "Hello, welcome. Thank you for joining. Could you please briefly introduce yourself?",
+            InterviewStepKind.Introduce =>
+                "Could you please briefly introduce yourself?",
+            InterviewStepKind.AskFirst => $"Thanks for that. {step.NextQuestion}",
             InterviewStepKind.AskNext => step.NextQuestion ?? "Thank you, that's all the questions I have for today.",
             InterviewStepKind.FollowUp => step.NextQuestion ?? "Thank you, that's all the questions I have for today.",
+            InterviewStepKind.Judge => step.NextQuestion ?? "Thank you, that's all the questions I have for today.",
             InterviewStepKind.RepeatCurrent => step.CurrentQuestion ?? "Thank you.",
             InterviewStepKind.Wait => "Take your time.",
             _ => "Thank you, that's all the questions I have for today.",
@@ -338,8 +475,14 @@ internal static class InterviewFlowPlanner
             if (MatchItem(message.Message, items) is int index)
             {
                 asked[index] = true;
-                currentIndex = index;
-                currentPosition = position;
+
+                // A follow-up about the same question keeps the position of the original question,
+                // so the planner can tell that a probe was already asked.
+                if (index != currentIndex)
+                {
+                    currentIndex = index;
+                    currentPosition = position;
+                }
             }
         }
 

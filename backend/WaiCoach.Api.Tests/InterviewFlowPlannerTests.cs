@@ -42,20 +42,99 @@ public class InterviewFlowPlannerTests
     }
 
     [Fact]
-    public void Plan_NoAiMessageYet_AsksTheFirstQuestion()
+    public void Plan_NoAiMessageYet_GreetsAndAsksForIntroduction()
     {
         var step = Plan(Items, Array.Empty<ConversationMessage>());
+
+        Assert.Equal(InterviewStepKind.Greet, step.Kind);
+        Assert.Equal(Items[0], step.NextQuestion);
+    }
+
+    [Fact]
+    public void Plan_CandidateHasNotIntroduced_AsksForIntroductionAgain()
+    {
+        var history = Conversation(
+            ("AI", "Hello, I am Ananya. Could you briefly introduce yourself?"),
+            ("User", "Hello."));
+
+        var step = Plan(Items, history);
+
+        Assert.Equal(InterviewStepKind.Introduce, step.Kind);
+    }
+
+    [Fact]
+    public void Plan_CandidateIntroduced_AsksTheFirstScriptedQuestion()
+    {
+        var history = Conversation(
+            ("AI", "Hello, I am Ananya. Could you briefly introduce yourself?"),
+            ("User", "My name is Asha and I have three years of ASP.NET Core experience."));
+
+        var step = Plan(Items, history);
 
         Assert.Equal(InterviewStepKind.AskFirst, step.Kind);
         Assert.Equal(Items[0], step.NextQuestion);
     }
 
     [Fact]
-    public void Plan_AfterSubstantiveAnswer_AsksTheNextQuestion()
+    public void Plan_CandidateAsksToStart_SkipsIntroductionAndAsksFirstQuestion()
+    {
+        var history = Conversation(
+            ("AI", "Hello, I am Ananya. Could you briefly introduce yourself?"),
+            ("User", "Ask me the question."));
+
+        var step = Plan(Items, history);
+
+        Assert.Equal(InterviewStepKind.AskFirst, step.Kind);
+    }
+
+    [Fact]
+    public void IsAcceptableReply_DuringIntroduction_RejectsScriptedQuestion()
+    {
+        var step = new InterviewStep(InterviewStepKind.Greet, null, -1, Items[0]);
+
+        Assert.False(IsAcceptableReply(
+            "What is a class, and what is an object?",
+            step,
+            Items,
+            Array.Empty<ConversationMessage>()));
+        Assert.True(IsAcceptableReply(
+            "Hello, I am Ananya. Could you briefly introduce yourself?",
+            step,
+            Items,
+            Array.Empty<ConversationMessage>()));
+    }
+
+    [Fact]
+    public void FallbackReply_Greet_AsksForIntroduction()
+    {
+        var step = new InterviewStep(InterviewStepKind.Greet, null, -1, Items[0]);
+
+        Assert.Contains("introduce yourself", FallbackReply(step));
+        Assert.DoesNotContain(Items[0], FallbackReply(step));
+    }
+
+    [Fact]
+    public void Plan_FirstRealAnswer_IsJudgedBeforeMovingOn()
     {
         var history = Conversation(
             ("AI", Items[0]),
             ("User", "A class is a blueprint and an object is a live instance created from that class."));
+
+        var step = Plan(Items, history);
+
+        Assert.Equal(InterviewStepKind.Judge, step.Kind);
+        Assert.Equal(Items[0], step.CurrentQuestion);
+        Assert.Equal(Items[1], step.NextQuestion);
+    }
+
+    [Fact]
+    public void Plan_AfterProbeIsAnswered_MovesOnToTheNextQuestion()
+    {
+        var history = Conversation(
+            ("AI", Items[0]),
+            ("User", "A class is a blueprint and an object is a live instance created from that class."),
+            ("AI", "Could you give one example of a class from your own project?"),
+            ("User", "In my shop app, a Product class holds price and name, and each product is an object."));
 
         var step = Plan(Items, history);
 
@@ -76,8 +155,40 @@ public class InterviewFlowPlannerTests
 
         var step = Plan(Items, history);
 
-        Assert.Equal(InterviewStepKind.AskNext, step.Kind);
+        Assert.Equal(InterviewStepKind.Judge, step.Kind);
+        Assert.Equal(Items[2], step.CurrentQuestion);
         Assert.Equal(Items[3], step.NextQuestion);
+    }
+
+    [Fact]
+    public void IsAcceptableReply_JudgeStep_AllowsProbeOnCurrentOrNextQuestion()
+    {
+        var history = Conversation(("AI", Items[0]), ("User", "A class is a blueprint and an object is a live instance."));
+        var step = new InterviewStep(InterviewStepKind.Judge, Items[0], 0, Items[1]);
+
+        Assert.True(IsAcceptableReply("Good. Could you give one example from your own project?", step, Items, history));
+        Assert.True(IsAcceptableReply("Thanks. What is encapsulation? Give one example from a login form.", step, Items, history));
+    }
+
+    [Fact]
+    public void IsAcceptableReply_JudgeStep_RejectsTeachingTheAnswer()
+    {
+        var history = Conversation(("AI", Items[0]), ("User", "A class is a blueprint and an object is a live instance."));
+        var step = new InterviewStep(InterviewStepKind.Judge, Items[0], 0, Items[1]);
+
+        Assert.False(IsAcceptableReply(
+            "Not quite. The correct answer is that a class is a template. Could you explain more?",
+            step,
+            Items,
+            history));
+    }
+
+    [Fact]
+    public void FallbackReply_JudgeStep_MovesOnToTheNextQuestion()
+    {
+        var step = new InterviewStep(InterviewStepKind.Judge, Items[0], 0, Items[1]);
+
+        Assert.Equal(Items[1], FallbackReply(step));
     }
 
     [Fact]
@@ -236,6 +347,89 @@ public class InterviewFlowPlannerTests
         await sut.GenerateCustomerReplyAsync(scenario, history, spokenTurn: true);
 
         Assert.Contains("all scripted questions have been asked", capture.Body);
+    }
+
+    private const string ExpectedPrompt =
+        """
+        1. What is a class, and what is an object?
+           Expected: Q1POINTALPHA a class is a blueprint and an object is an instance of it.
+        2. What is encapsulation? Give one example from a login form.
+           Expected: Q2POINTBRAVO hiding internal state behind methods.
+        3. What is the difference between an INNER JOIN and a LEFT JOIN?
+        """;
+
+    [Fact]
+    public void ParseExpectedPoints_AlignsWithEachQuestion()
+    {
+        var points = ParseExpectedPoints(ExpectedPrompt);
+
+        Assert.Equal(3, points.Count);
+        Assert.StartsWith("Q1POINTALPHA", points[0]);
+        Assert.StartsWith("Q2POINTBRAVO", points[1]);
+        Assert.Null(points[2]);
+        Assert.Equal(ParseQuestionList(ExpectedPrompt).Count, points.Count);
+    }
+
+    [Fact]
+    public void StripExpectedPoints_RemovesOnlyTheExpectedLines()
+    {
+        var stripped = StripExpectedPoints(ExpectedPrompt)!;
+
+        Assert.DoesNotContain("Q1POINTALPHA", stripped);
+        Assert.DoesNotContain("Q2POINTBRAVO", stripped);
+        Assert.Contains("1. What is a class, and what is an object?", stripped);
+        Assert.Contains("3. What is the difference between an INNER JOIN and a LEFT JOIN?", stripped);
+    }
+
+    [Fact]
+    public void BuildDirective_JudgeWithKeyPoints_KeepsThemPrivate()
+    {
+        var step = new InterviewStep(InterviewStepKind.Judge, Items[0], 0, Items[1]);
+
+        var directive = BuildDirective(step, "a class is a blueprint");
+
+        Assert.Contains("which are private", directive);
+        Assert.Contains("a class is a blueprint", directive);
+        Assert.Contains("Never read the key points out", directive);
+        Assert.Contains(Items[1], directive);
+    }
+
+    [Fact]
+    public void BuildDirective_JudgeWithoutKeyPoints_UsesGeneralJudgement()
+    {
+        var step = new InterviewStep(InterviewStepKind.Judge, Items[0], 0, Items[1]);
+
+        var directive = BuildDirective(step, null);
+
+        Assert.DoesNotContain("which are private", directive);
+        Assert.Contains("correct and reasonably complete", directive);
+    }
+
+    [Fact]
+    public async Task GenerateReply_KeyPointsAreNotInGeneralGuidance()
+    {
+        var capture = new CaptureHandler();
+        var sut = CreateSut(capture);
+
+        await sut.GenerateCustomerReplyAsync(InterviewScenario(ExpectedPrompt), Array.Empty<ConversationMessage>(), spokenTurn: true);
+
+        Assert.DoesNotContain("Q1POINTALPHA", capture.Body);
+        Assert.DoesNotContain("Q2POINTBRAVO", capture.Body);
+    }
+
+    [Fact]
+    public async Task GenerateReply_JudgedQuestionGetsOnlyItsOwnKeyPoints()
+    {
+        var capture = new CaptureHandler();
+        var sut = CreateSut(capture);
+        var history = Conversation(
+            ("AI", Items[0]),
+            ("User", "A class is a blueprint and an object is a live instance created from that class."));
+
+        await sut.GenerateCustomerReplyAsync(InterviewScenario(ExpectedPrompt), history, spokenTurn: true);
+
+        Assert.Contains("Q1POINTALPHA", capture.Body);
+        Assert.DoesNotContain("Q2POINTBRAVO", capture.Body);
     }
 
     private static List<ConversationMessage> Conversation(params (string Sender, string Text)[] turns)

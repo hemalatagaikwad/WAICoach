@@ -539,7 +539,7 @@ export default function ScenarioFormPage({ mode }: ScenarioFormPageProps) {
             onChange={(e) => setForm((f) => ({ ...f, systemPrompt: e.target.value }))}
             helperText={
               form.practiceType === 'Interview'
-                ? 'Interview plan, follow-up style, and what the interviewer already knows. This is added to the AI’s instructions.'
+                ? 'Number each question (1., 2., ...). Optionally add a line "Expected: key points" under a question. The coach uses it privately to judge answers and never reads it aloud.'
                 : 'Situation, objections, and what the customer already knows. This is added to the AI’s instructions.'
             }
           />
