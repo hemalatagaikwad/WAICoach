@@ -184,6 +184,88 @@ public class InterviewFlowPlannerTests
     }
 
     [Fact]
+    public void Plan_ParaphraseThatOmitsTheQuestionWord_IsStillJudged()
+    {
+        var history = Conversation(
+            ("AI", Items[0]),
+            ("User", "A class is a blueprint and an object is an instance of that class."),
+            ("AI", Items[1]),
+            ("User", "It means hiding the details and exposing only what a caller needs."));
+
+        Assert.Equal(InterviewStepKind.Judge, Plan(Items, history).Kind);
+    }
+
+    [Fact]
+    public void Plan_SecondUnrelatedReply_DoesNotAskAnotherQuestion()
+    {
+        var history = Conversation(
+            ("AI", Items[0]),
+            ("User", "A class is a blueprint and an object is an instance of that class."),
+            ("AI", Items[1]),
+            ("User", "Overriding means the implementation is different."),
+            ("AI", Items[2]),
+            ("User", "There are examination exam one and exam two."));
+
+        var step = Plan(Items, history);
+
+        Assert.Equal(InterviewStepKind.Continue, step.Kind);
+        Assert.Equal("Please continue.", FallbackReply(step));
+    }
+
+    [Fact]
+    public void Plan_ShortPieceAfterSilentReply_IsStillTheSameAnswer()
+    {
+        var history = Conversation(
+            ("AI", Items[1]),
+            ("User", "Encapsulation means"),
+            ("AI", string.Empty),
+            ("User", "Likewise."));
+
+        Assert.Equal(InterviewStepKind.Continue, Plan(Items, history).Kind);
+    }
+
+    [Fact]
+    public void Plan_GiveUpAfterSilentReply_IsNotTreatedAsMoreOfTheAnswer()
+    {
+        var history = Conversation(
+            ("AI", Items[1]),
+            ("User", "Encapsulation means"),
+            ("AI", string.Empty),
+            ("User", "I'm not able to answer this question, sorry."));
+
+        Assert.NotEqual(InterviewStepKind.Continue, Plan(Items, history).Kind);
+    }
+
+    [Fact]
+    public void IsSilentStep_ContinueAndRepeatedWait_StayQuiet()
+    {
+        var afterTakeYourTime = Conversation(("AI", Items[0]), ("User", "OK."), ("AI", "Take your time."), ("User", "So OK."));
+        var firstWait = Conversation(("AI", Items[0]), ("User", "OK."));
+
+        Assert.True(IsSilentStep(new InterviewStep(InterviewStepKind.Continue, Items[0], 0, Items[1]), firstWait));
+        Assert.True(IsSilentStep(new InterviewStep(InterviewStepKind.Wait, Items[0], 0, Items[1]), afterTakeYourTime));
+        Assert.False(IsSilentStep(new InterviewStep(InterviewStepKind.Wait, Items[0], 0, Items[1]), firstWait));
+        Assert.False(IsSilentStep(new InterviewStep(InterviewStepKind.Judge, Items[0], 0, Items[1]), firstWait));
+    }
+
+    [Fact]
+    public async Task GenerateReply_SilentContinuation_SpeaksNothingAndSkipsTheModel()
+    {
+        var capture = new CaptureHandler();
+        var sut = CreateSut(capture);
+        var history = Conversation(
+            ("AI", Items[1]),
+            ("User", "Encapsulation means"),
+            ("AI", string.Empty),
+            ("User", "Likewise."));
+
+        var reply = await sut.GenerateCustomerReplyAsync(InterviewScenario(ScriptPrompt), history, spokenTurn: true);
+
+        Assert.Equal(string.Empty, reply);
+        Assert.Equal(string.Empty, capture.Body);
+    }
+
+    [Fact]
     public void FallbackReply_JudgeStep_MovesOnToTheNextQuestion()
     {
         var step = new InterviewStep(InterviewStepKind.Judge, Items[0], 0, Items[1]);

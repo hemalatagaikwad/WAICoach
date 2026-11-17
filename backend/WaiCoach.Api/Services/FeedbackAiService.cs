@@ -125,6 +125,19 @@ public class FeedbackAiService : IFeedbackAiService
             result.QuestionReviews = isInterview
                 ? InterviewQuestionReview.Merge(questionTurns, result.QuestionJudgements)
                 : new List<QuestionReviewDto>();
+            if (isInterview && result.QuestionReviews.Count > 0)
+            {
+                // The model still writes strengths and each verdict. The score and the criteria
+                // come from those verdicts, so scenario Golden Rules cannot change an interview score.
+                var score = InterviewQuestionReview.ScoreFromVerdicts(result.QuestionReviews);
+                if (score is int calculated)
+                {
+                    result.OverallScore = calculated;
+                }
+
+                result.GoldenRules = InterviewQuestionReview.InterviewCriteria(result.QuestionReviews);
+            }
+
             return result;
         }
         catch (ClaudeApiException)
@@ -166,7 +179,7 @@ public class FeedbackAiService : IFeedbackAiService
 
         if (ScenarioPracticeTypes.IsInterview(scenario.PracticeType) && questionTurns.Count > 0)
         {
-            return BuildInterviewQuestionPrompt(scenario, goldenRulesText, questionTurns);
+            return BuildInterviewQuestionPrompt(scenario, questionTurns);
         }
 
         if (ScenarioPracticeTypes.IsInterview(scenario.PracticeType))
@@ -237,7 +250,6 @@ public class FeedbackAiService : IFeedbackAiService
 
     private static string BuildInterviewQuestionPrompt(
         Scenario scenario,
-        string goldenRulesText,
         IReadOnlyList<InterviewQuestionReview.QuestionTurn> questionTurns)
     {
         var questionsText = string.Join(
@@ -252,24 +264,14 @@ public class FeedbackAiService : IFeedbackAiService
             $"Scenario: {scenario.Name}\n" +
             $"Objective: {scenario.Objective}\n" +
             $"Difficulty: {scenario.Difficulty}\n" +
-            $"Interviewer: {scenario.PersonaName}, {scenario.PersonaRole}\n" +
-            "Golden Rules:\n" +
-            $"{goldenRulesText}\n\n" +
+            $"Interviewer: {scenario.PersonaName}, {scenario.PersonaRole}\n\n" +
             "Questions and answers:\n" +
             $"{questionsText}\n\n" +
             "Return ONLY valid JSON with this exact shape:\n" +
             "{\n" +
-            "  \"overallScore\": 0,\n" +
             "  \"customerSentiment\": \"Positive\",\n" +
             "  \"strengths\": [],\n" +
             "  \"improvements\": [],\n" +
-            "  \"goldenRules\": [\n" +
-            "    {\n" +
-            "      \"rule\": \"\",\n" +
-            "      \"result\": \"Met\",\n" +
-            "      \"comment\": \"\"\n" +
-            "    }\n" +
-            "  ],\n" +
             "  \"questionJudgements\": [\n" +
             "    {\n" +
             "      \"index\": 1,\n" +
@@ -280,10 +282,9 @@ public class FeedbackAiService : IFeedbackAiService
             "  ]\n" +
             "}\n\n" +
             "Rules:\n" +
-            "- overallScore must be an integer from 0 to 10, based mainly on the verdicts in questionJudgements.\n" +
+            "- Do not return an overall score or Golden Rules. The score is calculated from the verdicts.\n" +
             "- customerSentiment is the interviewer's overall impression and must be one of: Positive, Neutral, Negative.\n" +
             "- strengths and improvements must be arrays of short strings.\n" +
-            "- goldenRules must include one object for each Golden Rule. result must be one of: Met, Partially Met, Not Met.\n" +
             "- questionJudgements must include exactly one object for each numbered question, using its number as index.\n" +
             "- verdict must be one of: Correct, Partly correct, Incorrect, Unclear, Not answered.\n" +
             "- Use Unclear when the answer is garbled, cut off, or does not make sense as speech. Do not mark it Incorrect.\n" +

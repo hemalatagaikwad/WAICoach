@@ -20,6 +20,7 @@ public class FeedbackAiServicePracticeTypeTests
 
         Assert.Contains("customer persona", capture.Body);
         Assert.Contains("Project Manager employee", capture.Body);
+        Assert.Contains("Golden Rules:", capture.Body);
         Assert.DoesNotContain("interview practice", capture.Body);
     }
 
@@ -32,6 +33,7 @@ public class FeedbackAiServicePracticeTypeTests
         await sut.EvaluateSessionAsync(SampleScenario(practiceType: ""), Transcript());
 
         Assert.Contains("customer persona", capture.Body);
+        Assert.Contains("Golden Rules:", capture.Body);
         Assert.DoesNotContain("interview practice", capture.Body);
     }
 
@@ -93,7 +95,7 @@ public class FeedbackAiServicePracticeTypeTests
     [Fact]
     public async Task Interview_ReturnsOneReviewPerQuestion_WithTextFromTheTranscript()
     {
-        const string modelOutput = """{"overallScore":5,"customerSentiment":"Neutral","strengths":[],"improvements":[],"goldenRules":[],"questionJudgements":[{"index":1,"verdict":"Correct","reason":"Clear definition.","betterAnswer":"Ignored when correct."},{"index":2,"verdict":"Incorrect","reason":"Mixed up the two.","betterAnswer":"A class is a blueprint; an object is an instance."}]}""";
+        const string modelOutput = """{"overallScore":9,"customerSentiment":"Neutral","strengths":[],"improvements":[],"goldenRules":[{"rule":"Answers with a clear result","result":"Met","comment":"Good"}],"questionJudgements":[{"index":1,"verdict":"Correct","reason":"Clear definition.","betterAnswer":"Ignored when correct."},{"index":2,"verdict":"Incorrect","reason":"Mixed up the two.","betterAnswer":"A class is a blueprint; an object is an instance."}]}""";
         var capture = new FeedbackCaptureHandler(modelOutput);
         var sut = CreateSut(capture);
         var transcript = new List<ConversationMessage>
@@ -113,8 +115,13 @@ public class FeedbackAiServicePracticeTypeTests
         Assert.Equal(string.Empty, result.QuestionReviews[0].BetterAnswer);
         Assert.Equal("Incorrect", result.QuestionReviews[1].Verdict);
         Assert.Equal("A class is a blueprint; an object is an instance.", result.QuestionReviews[1].BetterAnswer);
+        Assert.Equal(5, result.OverallScore);
+        Assert.Equal("Answers the questions", result.GoldenRules[0].Rule);
+        Assert.Equal("Answers clearly", result.GoldenRules[1].Rule);
+        Assert.DoesNotContain(result.GoldenRules, rule => rule.Rule == "Answers with a clear result");
         Assert.Contains("Q1. Question: What is a class, and what is an object?", capture.Body);
         Assert.Contains("Q2. Question: What is polymorphism?", capture.Body);
+        Assert.DoesNotContain("Golden Rules:", capture.Body);
     }
 
     [Fact]
@@ -127,6 +134,7 @@ public class FeedbackAiServicePracticeTypeTests
         var result = await sut.EvaluateSessionAsync(SampleScenario(practiceType: "RolePlay"), Transcript());
 
         Assert.Empty(result.QuestionReviews);
+        Assert.Equal(6, result.OverallScore);
         Assert.DoesNotContain("Q1. Question:", capture.Body);
     }
 

@@ -18,7 +18,7 @@ public sealed class LiveAudioPipeline
 
     // Interview pauses: a learner may stop to think. Speech stays one answer until this much silence,
     // and fragments that arrive within the merge window still join the same answer.
-    private const int InterviewSilenceTimeoutMs = 1000;
+    private const int InterviewSilenceTimeoutMs = 2500;
     private const int InterviewFragmentWindowMs = 600;
 
     private static readonly string[] EndPhrases =

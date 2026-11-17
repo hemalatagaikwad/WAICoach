@@ -106,6 +106,7 @@ internal static class InterviewQuestionReview
             current.Answers.Add(message.Message.Trim());
         }
 
+        ReattachSplitAnswers(turns);
         var kept = turns.Where(KeepForReview).ToList();
         for (var i = 0; i < kept.Count; i++)
         {
@@ -113,6 +114,64 @@ internal static class InterviewQuestionReview
         }
 
         return kept;
+    }
+
+    /// <summary>
+    /// A short pause can make one spoken answer land on the next questions. Two or more answers in
+    /// a row that do not use the question's words are put back on the previous question. One such
+    /// answer is left where it is, so a real paraphrase is not moved.
+    /// </summary>
+    private static void ReattachSplitAnswers(List<QuestionTurn> turns)
+    {
+        var index = 0;
+        while (index < turns.Count)
+        {
+            if (string.IsNullOrWhiteSpace(turns[index].LearnerAnswer)
+                || InterviewFlowPlanner.SharesTopic(turns[index].Question, turns[index].LearnerAnswer))
+            {
+                index++;
+                continue;
+            }
+
+            var start = index;
+            while (index < turns.Count
+                && !string.IsNullOrWhiteSpace(turns[index].LearnerAnswer)
+                && !InterviewFlowPlanner.SharesTopic(turns[index].Question, turns[index].LearnerAnswer))
+            {
+                index++;
+            }
+
+            if (index - start < 2 || start == 0)
+            {
+                continue;
+            }
+
+            var target = turns[start - 1];
+            for (var piece = start; piece < index; piece++)
+            {
+                var owner = FindEarlierQuestion(turns, piece, start) ?? target;
+                foreach (var answer in turns[piece].Answers.ToList())
+                {
+                    owner.Answers.Add(answer);
+                }
+
+                turns[piece].Answers.Clear();
+            }
+        }
+    }
+
+    private static QuestionTurn? FindEarlierQuestion(List<QuestionTurn> turns, int index, int runStart)
+    {
+        var answer = string.Join(" ", turns[index].Answers);
+        for (var earlier = runStart - 1; earlier >= 0; earlier--)
+        {
+            if (InterviewFlowPlanner.SharesTopic(turns[earlier].Question, answer))
+            {
+                return turns[earlier];
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -227,6 +286,66 @@ internal static class InterviewQuestionReview
         }
 
         return reviews;
+    }
+
+    /// <summary>
+    /// Interview score from the question verdicts, on a 0 to 10 scale. Correct is 1, partly correct is
+    /// 0.5, and incorrect or not answered is 0. Unclear answers are left out because the speech could
+    /// not be judged. Returns null when nothing can be scored.
+    /// </summary>
+    internal static int? ScoreFromVerdicts(IReadOnlyList<QuestionReviewDto> reviews)
+    {
+        var scored = reviews.Where(review => review.Verdict != Unclear).ToList();
+        if (scored.Count == 0)
+        {
+            return null;
+        }
+
+        var points = scored.Sum(review => review.Verdict switch
+        {
+            Correct => 1d,
+            PartlyCorrect => 0.5d,
+            _ => 0d
+        });
+        return (int)Math.Round(points / scored.Count * 10, MidpointRounding.AwayFromZero);
+    }
+
+    /// <summary>
+    /// Two interview criteria derived from the same verdicts. These replace the scenario Golden Rules
+    /// on an interview result. Role-play feedback does not call this.
+    /// </summary>
+    internal static List<GoldenRuleResultDto> InterviewCriteria(IReadOnlyList<QuestionReviewDto> reviews)
+    {
+        var scored = reviews.Where(review => review.Verdict != Unclear).ToList();
+        var correct = scored.Count(review => review.Verdict == Correct);
+        var partly = scored.Count(review => review.Verdict == PartlyCorrect);
+        var answeredWell = correct + partly;
+        var answerRatio = scored.Count == 0 ? 0d : (double)answeredWell / scored.Count;
+        var unclear = reviews.Count(review => review.Verdict == Unclear);
+
+        return
+        [
+            new GoldenRuleResultDto
+            {
+                Rule = "Answers the questions",
+                Result = scored.Count == 0
+                    ? "Not Met"
+                    : answerRatio >= 0.75 ? "Met" : answerRatio >= 0.4 ? "Partially Met" : "Not Met",
+                Comment = scored.Count == 0
+                    ? "No answer could be scored."
+                    : $"{correct} correct and {partly} partly correct out of {scored.Count} scored answers."
+            },
+            new GoldenRuleResultDto
+            {
+                Rule = "Answers clearly",
+                Result = unclear == 0
+                    ? "Met"
+                    : unclear * 2 < reviews.Count ? "Partially Met" : "Not Met",
+                Comment = unclear == 0
+                    ? "Every answer could be understood."
+                    : $"{unclear} of {reviews.Count} answers were unclear."
+            }
+        ];
     }
 
     internal static string NormalizeVerdict(string? verdict)

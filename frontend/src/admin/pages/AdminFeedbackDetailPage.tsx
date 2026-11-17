@@ -91,7 +91,14 @@ export default function AdminFeedbackDetailPage() {
 
       <Stack spacing={2}>
         <FeedbackSummary feedback={feedback} />
-        <GoldenRulesScorecard rules={feedback.goldenRules} />
+        <GoldenRulesScorecard
+          rules={feedback.goldenRules}
+          title={
+            (feedback.questionReviews?.length ?? 0) > 0
+              ? 'Interview criteria'
+              : 'Golden Rules scorecard'
+          }
+        />
         <QuestionReviewList reviews={feedback.questionReviews ?? []} />
       </Stack>
     </Box>

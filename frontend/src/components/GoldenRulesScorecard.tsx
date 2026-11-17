@@ -3,13 +3,17 @@ import type { GoldenRuleResult } from '../types'
 
 interface GoldenRulesScorecardProps {
   rules: GoldenRuleResult[]
+  title?: string
 }
 
-export default function GoldenRulesScorecard({ rules }: GoldenRulesScorecardProps) {
+export default function GoldenRulesScorecard({
+  rules,
+  title = 'Golden Rules scorecard',
+}: GoldenRulesScorecardProps) {
   return (
     <Paper sx={{ p: 3 }}>
       <Typography variant="h5" gutterBottom>
-        Golden Rules scorecard
+        {title}
       </Typography>
       <Stack spacing={2}>
         {rules.map((rule) => (

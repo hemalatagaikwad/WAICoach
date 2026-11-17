@@ -47,6 +47,10 @@ internal static class InterviewFlowPlanner
         @"\b(that.{0,2}s all the questions|that is all the questions|thank you for your time|goodbye|good bye)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex GiveUpPattern = new(
+        @"\b(not able to answer|unable to answer|don'?t know|do not know|no idea|skip|pass)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static readonly Regex TeachingPattern = new(
         @"\b(the correct answer|correct answer is|the right answer is|the answer is)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -70,6 +74,7 @@ internal static class InterviewFlowPlanner
         Judge,
         RepeatCurrent,
         Wait,
+        Continue,
         Close,
         Farewell,
     }
@@ -227,6 +232,18 @@ internal static class InterviewFlowPlanner
             return new InterviewStep(InterviewStepKind.RepeatCurrent, currentQuestion, current, nextQuestion);
         }
 
+        // The coach stayed silent after its last reply, so the learner is still giving the same answer.
+        // A short piece that does not use the question's words is part of that answer, not a new one.
+        var previousAi = ordered.LastOrDefault(m => IsAi(m));
+        if (previousAi is not null
+            && string.IsNullOrWhiteSpace(previousAi.Message)
+            && words <= 12
+            && !GiveUpPattern.IsMatch(last)
+            && !SharesTopic(currentQuestion, last))
+        {
+            return new InterviewStep(InterviewStepKind.Continue, currentQuestion, current, nextQuestion);
+        }
+
         // Messages after the current question. The last one is the candidate's reply being handled now.
         var afterCurrent = ordered.Skip(progress.CurrentPosition + 1).ToList();
         var answeredBefore = afterCurrent.Take(afterCurrent.Count - 1).Any(m => IsUser(m) && IsSubstantive(m.Message));
@@ -237,6 +254,13 @@ internal static class InterviewFlowPlanner
             return answeredBefore
                 ? new InterviewStep(InterviewStepKind.AskNext, currentQuestion, current, nextQuestion)
                 : new InterviewStep(InterviewStepKind.Wait, currentQuestion, current, nextQuestion);
+        }
+
+        // A pause can split one spoken answer across the next questions. When this reply is still
+        // about an earlier question, or it follows another reply that missed its question, stay put.
+        if (IsSplitContinuation(items, ordered, progress, current, currentQuestion, last))
+        {
+            return new InterviewStep(InterviewStepKind.Continue, currentQuestion, current, nextQuestion);
         }
 
         if (words >= 6)
@@ -322,6 +346,8 @@ internal static class InterviewFlowPlanner
                 $"Your next step: the candidate asked you to repeat or could not hear you. Repeat this question once, word for word, in one short sentence: \"{step.CurrentQuestion}\" Ask nothing else.",
             InterviewStepKind.Wait =>
                 "Your next step: the candidate only acknowledged or paused. Reply with one brief neutral line such as \"Take your time.\" Do not ask a question.",
+            InterviewStepKind.Continue =>
+                "Your next step: the candidate is still answering an earlier question. Say only \"Please continue.\" Do not ask a question.",
             InterviewStepKind.Farewell =>
                 "Your next step: the interview is ending. If the candidate asked you a question, answer it briefly in character in one sentence. Then say goodbye in one short sentence. Do not ask any question.",
             _ =>
@@ -348,6 +374,7 @@ internal static class InterviewFlowPlanner
         switch (step.Kind)
         {
             case InterviewStepKind.Wait:
+            case InterviewStepKind.Continue:
                 if (hasQuestion)
                 {
                     return false;
@@ -419,6 +446,7 @@ internal static class InterviewFlowPlanner
             InterviewStepKind.Judge => step.NextQuestion ?? "Thank you, that's all the questions I have for today.",
             InterviewStepKind.RepeatCurrent => step.CurrentQuestion ?? "Thank you.",
             InterviewStepKind.Wait => "Take your time.",
+            InterviewStepKind.Continue => "Please continue.",
             InterviewStepKind.Close => "Thank you for your answers. Do you want to ask me anything?",
             InterviewStepKind.Farewell => "Thank you for your time today. Goodbye.",
             _ => "Thank you, that's all the questions I have for today. Goodbye.",
@@ -493,6 +521,103 @@ internal static class InterviewFlowPlanner
         }
 
         return best >= 0 && bestRatio >= MatchThreshold && bestRatio > second ? best : null;
+    }
+
+    /// <summary>
+    /// True when the coach should say nothing this turn. The learner is still speaking, or the coach
+    /// already said "Take your time." and should not repeat it. Used for spoken replies only.
+    /// </summary>
+    internal static bool IsSilentStep(InterviewStep step, IReadOnlyList<ConversationMessage> history)
+    {
+        if (step.Kind == InterviewStepKind.Continue)
+        {
+            return true;
+        }
+
+        if (step.Kind != InterviewStepKind.Wait)
+        {
+            return false;
+        }
+
+        var lastAi = history.Where(m => IsAi(m)).OrderBy(m => m.CreatedAt).LastOrDefault();
+        return lastAi is not null
+            && (string.IsNullOrWhiteSpace(lastAi.Message)
+                || lastAi.Message.Trim().Equals("Take your time.", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>True when the answer uses a key word from the question.</summary>
+    internal static bool SharesTopic(string question, string answer)
+    {
+        var questionStems = Stems(question);
+        if (questionStems.Count == 0)
+        {
+            return false;
+        }
+
+        var answerStems = Stems(answer);
+        return questionStems.Any(stem => answerStems.Contains(stem));
+    }
+
+    /// <summary>
+    /// True when this reply is leftover speech from an earlier answer. One reply that simply
+    /// does not repeat the question's words is left for the judge, so a real paraphrase can move on.
+    /// </summary>
+    private static bool IsSplitContinuation(
+        IReadOnlyList<string> items,
+        List<ConversationMessage> ordered,
+        Progress progress,
+        int current,
+        string currentQuestion,
+        string last)
+    {
+        if (SharesTopic(currentQuestion, last))
+        {
+            return false;
+        }
+
+        for (var i = 0; i < current; i++)
+        {
+            if (SharesTopic(items[i], last))
+            {
+                return true;
+            }
+        }
+
+        if (current <= 0)
+        {
+            return false;
+        }
+
+        var previousPosition = -1;
+        for (var i = 0; i < progress.CurrentPosition; i++)
+        {
+            if (IsAi(ordered[i]) && MatchItem(ordered[i].Message, items) == current - 1)
+            {
+                previousPosition = i;
+            }
+        }
+
+        if (previousPosition < 0)
+        {
+            return false;
+        }
+
+        var previousReplies = ordered
+            .Skip(previousPosition + 1)
+            .Take(progress.CurrentPosition - previousPosition - 1)
+            .Where(message => IsUser(message) && !InterviewQuestionReview.IsNonAnswer(message.Message))
+            .ToList();
+        if (previousReplies.Count == 0 || previousReplies.Any(message => SharesTopic(items[current - 1], message.Message)))
+        {
+            return false;
+        }
+
+        var missesHere = ordered
+            .Skip(progress.CurrentPosition + 1)
+            .Count(message => IsUser(message)
+                && !InterviewQuestionReview.IsNonAnswer(message.Message)
+                && !SharesTopic(currentQuestion, message.Message));
+        return missesHere <= 2;
     }
 
     private sealed record Progress(

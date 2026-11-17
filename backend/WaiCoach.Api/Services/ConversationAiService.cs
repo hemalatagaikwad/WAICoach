@@ -82,10 +82,17 @@ public class ConversationAiService : IConversationAiService
             interview);
         var messages = BuildChatMessages(systemPrompt, history, interview);
 
+        // Spoken turns where the learner is still talking get no reply, so they are not interrupted.
+        if (spokenTurn && step is not null && InterviewFlowPlanner.IsSilentStep(step, history))
+        {
+            return string.Empty;
+        }
+
         // The closing question and the goodbye are fixed lines. The model was skipping the
         // "do you want to ask me anything?" question and saying goodbye immediately.
         if (step?.Kind is InterviewFlowPlanner.InterviewStepKind.Close
-            or InterviewFlowPlanner.InterviewStepKind.Farewell)
+            or InterviewFlowPlanner.InterviewStepKind.Farewell
+            or InterviewFlowPlanner.InterviewStepKind.Continue)
         {
             return InterviewFlowPlanner.FallbackReply(step);
         }

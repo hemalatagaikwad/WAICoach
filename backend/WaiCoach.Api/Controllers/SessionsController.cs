@@ -145,7 +145,7 @@ public class SessionsController : ControllerBase
 
             var endsInterview = await IsInterviewFinishedAsync(session, cancellationToken);
 
-            if (!skipTeamsSpeak)
+            if (!skipTeamsSpeak && !string.IsNullOrWhiteSpace(aiMessage.Message))
             {
                 try
                 {

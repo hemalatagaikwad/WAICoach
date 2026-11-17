@@ -134,6 +134,47 @@ public class InterviewQuestionReviewTests
     }
 
     [Fact]
+    public void SplitAnswer_IsPutBackOnTheEarlierQuestion()
+    {
+        var transcript = new List<ConversationMessage>
+        {
+            Msg("AI", "What does polymorphism mean?", 0),
+            Msg("User", "Polymorphism means method overloading and method overriding.", 10),
+            Msg("AI", "Write a SELECT that returns employees in Engineering?", 11),
+            Msg("User", "Overriding means the implementation is different.", 20),
+            Msg("AI", "What is the difference between an INNER JOIN and a LEFT JOIN?", 21),
+            Msg("User", "There are examination exam one and exam two.", 28),
+            Msg("AI", "What is the difference between WHERE and HAVING?", 40),
+            Msg("User", "Where runs before grouping and having runs after group by.", 50)
+        };
+
+        var turns = InterviewQuestionReview.BuildQuestionTurns(transcript);
+
+        var polymorphism = Assert.Single(turns, turn => turn.Question.Contains("polymorphism", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("exam one", polymorphism.LearnerAnswer, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Overriding means", polymorphism.LearnerAnswer, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(turns, turn => turn.Question.Contains("INNER JOIN", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(turns, turn => turn.Question.Contains("WHERE", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void OneAnswerThatOmitsTheQuestionWord_StaysOnItsQuestion()
+    {
+        var transcript = new List<ConversationMessage>
+        {
+            Msg("AI", "What is a class, and what is an object?", 0),
+            Msg("User", "A class is a blueprint and an object is an instance.", 8),
+            Msg("AI", "What is encapsulation?", 9),
+            Msg("User", "It means hiding the details and exposing only what a caller needs.", 20)
+        };
+
+        var turns = InterviewQuestionReview.BuildQuestionTurns(transcript);
+
+        Assert.Equal(2, turns.Count);
+        Assert.Contains("hiding the details", turns[1].LearnerAnswer, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void Merge_MarksNoAnswerAsNotAnswered_WithoutTrustingTheModel()
     {
         var turns = new List<InterviewQuestionReview.QuestionTurn>
@@ -176,6 +217,40 @@ public class InterviewQuestionReviewTests
     public void NormalizeVerdict_MapsToTheFixedSet(string? input, string expected)
     {
         Assert.Equal(expected, InterviewQuestionReview.NormalizeVerdict(input));
+    }
+
+    [Fact]
+    public void ScoreFromVerdicts_AveragesCorrectAndIncorrect_AndIgnoresUnclear()
+    {
+        var reviews = new List<QuestionReviewDto>
+        {
+            new() { Verdict = "Correct" },
+            new() { Verdict = "Incorrect" },
+            new() { Verdict = "Not answered" },
+            new() { Verdict = "Partly correct" },
+            new() { Verdict = "Unclear" }
+        };
+
+        Assert.Equal(4, InterviewQuestionReview.ScoreFromVerdicts(reviews));
+        Assert.Null(InterviewQuestionReview.ScoreFromVerdicts([new() { Verdict = "Unclear" }]));
+    }
+
+    [Fact]
+    public void InterviewCriteria_ComeFromTheVerdicts()
+    {
+        var reviews = new List<QuestionReviewDto>
+        {
+            new() { Verdict = "Correct" },
+            new() { Verdict = "Incorrect" },
+            new() { Verdict = "Unclear" }
+        };
+
+        var criteria = InterviewQuestionReview.InterviewCriteria(reviews);
+
+        Assert.Equal("Answers the questions", criteria[0].Rule);
+        Assert.Equal("Partially Met", criteria[0].Result);
+        Assert.Equal("Answers clearly", criteria[1].Rule);
+        Assert.Equal("Partially Met", criteria[1].Result);
     }
 
     private static ConversationMessage Msg(string senderType, string text, int secondsOffset) => new()

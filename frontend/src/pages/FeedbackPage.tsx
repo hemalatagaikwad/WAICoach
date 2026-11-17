@@ -82,7 +82,14 @@ export default function FeedbackPage() {
       </Box>
 
       <FeedbackSummary feedback={feedback} />
-      <GoldenRulesScorecard rules={feedback.goldenRules} />
+      <GoldenRulesScorecard
+        rules={feedback.goldenRules}
+        title={
+          (feedback.questionReviews?.length ?? 0) > 0
+            ? 'Interview criteria'
+            : 'Golden Rules scorecard'
+        }
+      />
       <QuestionReviewList reviews={feedback.questionReviews ?? []} />
 
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
