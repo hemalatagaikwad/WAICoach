@@ -24,6 +24,10 @@ internal static class InterviewQuestionReview
         @"\b(repeat|hear me|can you hear|can't hear|cannot hear|not able to hear|say that again|say again|sing it again|can you see|thank you|thanks)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex LeadingAcknowledgement = new(
+        @"^\s*((thanks|thank you|okay|ok|alright|right|good|great|got it|understood|interesting|sure|nice)(\s+(that|for that|for sharing|for your answer))?\s*[,.!;:-]+\s*)+",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static readonly HashSet<string> FillerOnly = new(StringComparer.OrdinalIgnoreCase)
     {
         "hello", "hi", "ok", "okay", "yes", "yeah", "yep", "sure", "hmm", "uh", "um", "go ahead",
@@ -61,7 +65,8 @@ internal static class InterviewQuestionReview
                     continue;
                 }
 
-                var key = NormalizeQuestion(message.Message);
+                var questionText = StripAcknowledgement(message.Message.Trim());
+                var key = NormalizeQuestion(questionText);
                 if (!indexByKey.TryGetValue(key, out var turn))
                 {
                     if (current is not null)
@@ -78,7 +83,7 @@ internal static class InterviewQuestionReview
                     turn = new QuestionTurn
                     {
                         Index = turns.Count + 1,
-                        Question = message.Message.Trim()
+                        Question = questionText
                     };
                     turns.Add(turn);
                     indexByKey[key] = turn;
@@ -233,6 +238,21 @@ internal static class InterviewQuestionReview
             "not answered" or "no answer" => NotAnswered,
             _ => Unclear
         };
+
+    /// <summary>
+    /// Removes a leading reaction such as "Thanks, " from a coach line, so "Thanks, what is an index?"
+    /// is shown and matched as "What is an index?". A line that is only a reaction is kept as it is.
+    /// </summary>
+    internal static string StripAcknowledgement(string text)
+    {
+        var stripped = LeadingAcknowledgement.Replace(text, string.Empty, 1).Trim();
+        if (stripped.Length == 0)
+        {
+            return text;
+        }
+
+        return char.ToUpperInvariant(stripped[0]) + stripped[1..];
+    }
 
     internal static string NormalizeQuestion(string text)
     {

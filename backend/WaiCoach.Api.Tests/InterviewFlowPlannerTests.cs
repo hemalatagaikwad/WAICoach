@@ -290,6 +290,51 @@ public class InterviewFlowPlannerTests
     }
 
     [Fact]
+    public void Plan_AllQuestionsAnswered_InvitesQuestionsBeforeGoodbye()
+    {
+        var history = InOrder(Items
+            .SelectMany(item => Conversation(("AI", item), ("User", "A complete answer that covers the main idea clearly."))));
+
+        var step = Plan(Items, history);
+        var line = FallbackReply(step);
+
+        Assert.Equal(InterviewStepKind.Close, step.Kind);
+        Assert.Contains("?", line);
+        Assert.False(IsClosingLine(line));
+    }
+
+    [Fact]
+    public void Plan_CandidateRepliesToInvitation_GetsGoodbye()
+    {
+        var history = InOrder(Items
+            .SelectMany(item => Conversation(("AI", item), ("User", "A complete answer that covers the main idea clearly.")))
+            .Concat(Conversation(
+                ("AI", "Thank you for your answers. Do you want to ask me anything?"),
+                ("User", "No, thank you."))));
+
+        Assert.Equal(InterviewStepKind.Farewell, Plan(Items, history).Kind);
+    }
+
+    [Fact]
+    public void IsClosingDelivered_FalseWhileInvitingQuestions()
+    {
+        var history = InOrder(Items
+            .SelectMany(item => Conversation(("AI", item), ("User", "A complete answer that covers the main idea clearly.")))
+            .Concat(Conversation(("AI", "Thank you for your answers. Do you want to ask me anything?"))));
+
+        Assert.False(IsClosingDelivered(Items, history));
+    }
+
+    [Fact]
+    public void IsAcceptableReply_CloseMustInviteQuestions()
+    {
+        var step = new InterviewStep(InterviewStepKind.Close, null, -1, null);
+
+        Assert.False(IsAcceptableReply("Thank you, goodbye.", step, Items, Array.Empty<ConversationMessage>()));
+        Assert.True(IsAcceptableReply("Thank you for your answers. Do you want to ask me anything?", step, Items, Array.Empty<ConversationMessage>()));
+    }
+
+    [Fact]
     public void IsAcceptableReply_RejectsStockMoveOnPhrase()
     {
         var step = new InterviewStep(InterviewStepKind.AskNext, null, -1, Items[1]);
@@ -385,9 +430,10 @@ public class InterviewFlowPlannerTests
             .SelectMany(item => Conversation(("AI", item), ("User", "A complete answer that covers the main idea clearly.")))
             .ToList();
 
-        await sut.GenerateCustomerReplyAsync(scenario, history, spokenTurn: true);
+        var reply = await sut.GenerateCustomerReplyAsync(scenario, history, spokenTurn: true);
 
-        Assert.Contains("all scripted questions have been asked", capture.Body);
+        Assert.Equal("Thank you for your answers. Do you want to ask me anything?", reply);
+        Assert.Equal(string.Empty, capture.Body);
     }
 
     private const string ExpectedPrompt =
@@ -444,6 +490,9 @@ public class InterviewFlowPlannerTests
 
         Assert.DoesNotContain("which are private", directive);
         Assert.Contains("correct and reasonably complete", directive);
+        Assert.Contains("A long answer is not automatically correct", directive);
+        Assert.Contains("off topic", directive);
+        Assert.Contains("do not say thanks", directive);
     }
 
     [Fact]

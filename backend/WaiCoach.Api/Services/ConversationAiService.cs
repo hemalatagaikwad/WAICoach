@@ -82,6 +82,14 @@ public class ConversationAiService : IConversationAiService
             interview);
         var messages = BuildChatMessages(systemPrompt, history, interview);
 
+        // The closing question and the goodbye are fixed lines. The model was skipping the
+        // "do you want to ask me anything?" question and saying goodbye immediately.
+        if (step?.Kind is InterviewFlowPlanner.InterviewStepKind.Close
+            or InterviewFlowPlanner.InterviewStepKind.Farewell)
+        {
+            return InterviewFlowPlanner.FallbackReply(step);
+        }
+
         try
         {
             var text = await RequestReplyTextAsync(messages, spokenTurn, interview, cancellationToken);

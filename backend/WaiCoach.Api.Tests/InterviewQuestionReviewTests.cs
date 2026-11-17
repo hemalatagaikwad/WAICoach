@@ -27,6 +27,27 @@ public class InterviewQuestionReviewTests
     }
 
     [Fact]
+    public void LeadingThanks_IsRemovedFromStoredQuestion()
+    {
+        var transcript = new List<ConversationMessage>
+        {
+            Msg("AI", "Thanks, what is the difference between an INNER JOIN and a LEFT JOIN?", 0),
+            Msg("User", "INNER JOIN returns only the rows that match in both tables.", 1)
+        };
+
+        var turns = InterviewQuestionReview.BuildQuestionTurns(transcript);
+
+        Assert.Single(turns);
+        Assert.Equal("What is the difference between an INNER JOIN and a LEFT JOIN?", turns[0].Question);
+    }
+
+    [Fact]
+    public void ReactionOnly_IsKeptAsItIs()
+    {
+        Assert.Equal("Thanks.", InterviewQuestionReview.StripAcknowledgement("Thanks."));
+    }
+
+    [Fact]
     public void RepeatRequests_AreNotCountedAsAnswers()
     {
         var transcript = new List<ConversationMessage>

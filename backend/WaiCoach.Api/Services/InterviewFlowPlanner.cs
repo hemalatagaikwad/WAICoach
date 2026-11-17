@@ -39,6 +39,10 @@ internal static class InterviewFlowPlanner
         @"\b(move on|next new question|next question)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static readonly Regex InvitationPattern = new(
+        @"\b(any questions|questions for me|anything (you|else) (want|would like) to ask|want to ask me)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     private static readonly Regex ClosingPattern = new(
         @"\b(that.{0,2}s all the questions|that is all the questions|thank you for your time|goodbye|good bye)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -189,10 +193,13 @@ internal static class InterviewFlowPlanner
         var next = progress.NextIndex;
         if (next < 0)
         {
-            // The closing line is said once. After it, any learner turn gets a short goodbye only.
-            var finished = IsClosingDelivered(items, history);
+            // All scripted questions are done. The coach first invites the candidate to ask questions,
+            // then says goodbye once the candidate has replied. The call ends after that goodbye.
+            var lastCoach = progress.Ordered.LastOrDefault(m => IsAi(m) && !string.IsNullOrWhiteSpace(m.Message));
+            var afterInvitation = lastCoach is not null
+                && (IsClosingLine(lastCoach.Message) || IsQuestionInvitation(lastCoach.Message));
             return new InterviewStep(
-                finished ? InterviewStepKind.Farewell : InterviewStepKind.Close,
+                afterInvitation ? InterviewStepKind.Farewell : InterviewStepKind.Close,
                 null,
                 -1,
                 null);
@@ -265,7 +272,11 @@ internal static class InterviewFlowPlanner
 
     /// <summary>True when a coach line closes the interview (for example "that's all the questions" or "goodbye").</summary>
     internal static bool IsClosingLine(string? text)
-        => !string.IsNullOrWhiteSpace(text) && ClosingPattern.IsMatch(text);
+        => !string.IsNullOrWhiteSpace(text) && !text.Contains('?') && ClosingPattern.IsMatch(text);
+
+    /// <summary>True when the coach invites the candidate to ask questions, for example "Do you have any questions for me?"</summary>
+    internal static bool IsQuestionInvitation(string? text)
+        => !string.IsNullOrWhiteSpace(text) && text.Contains('?') && InvitationPattern.IsMatch(text);
 
     /// <summary>Scripted instruction for the model for this turn only.</summary>
     internal static string BuildDirective(InterviewStep step, string? expectedPoints = null)
@@ -278,11 +289,13 @@ internal static class InterviewFlowPlanner
                 ? $"Your next step: the candidate has just answered this question: \"{step.CurrentQuestion}\" " +
                   $"Judge the answer against these key points, which are private: {expectedPoints}. " +
                   "Never read the key points out or reveal them. " +
-                  $"If the answer covers the main points, give a brief neutral reaction (at most three words, and do not say it is correct if it is not), then ask this next question instead: \"{step.NextQuestion}\" " +
-                  "If it misses a key point or is only a definition, ask one short probing question that asks for the missing point in plain words, without naming the answer, and ask nothing else. "
-                : $"Your next step: the candidate has just answered this question: \"{step.CurrentQuestion}\" Judge the answer. " +
-                  $"If it is correct and reasonably complete, give a brief neutral reaction (at most three words, and do not say it is correct if it is not), then ask this next question instead: \"{step.NextQuestion}\" " +
-                  "If it is wrong, incomplete, or only a definition, ask one short probing question about the missing part of the same question, for example asking for one example, and ask nothing else. ";
+                  "First check that the answer is about this question. A long answer is not automatically correct. " +
+                  $"If it is on topic and covers the main points, give a brief neutral reaction (at most three words, and do not say it is correct if it is not), then ask this next question instead: \"{step.NextQuestion}\" " +
+                  "If it is off topic (it describes a different concept or does not answer this question), misses a key point, or is only a definition, do not say thanks and do not move on: ask one short question that asks again for the missing part of this same question in plain words, without naming the answer, and ask nothing else. "
+                : $"Your next step: the candidate has just answered this question: \"{step.CurrentQuestion}\" " +
+                  "First check that the answer is about this question and is correct. A long answer is not automatically correct. " +
+                  $"If it is on topic, correct and reasonably complete, give a brief neutral reaction (at most three words, and do not say it is correct if it is not), then ask this next question instead: \"{step.NextQuestion}\" " +
+                  "If it is off topic (it describes a different concept or does not answer this question), wrong, incomplete, or only a definition, do not say thanks and do not move on: ask one short question about the missing part of this same question, for example asking for one example, and ask nothing else. ";
             return judge + "Never reveal or teach the correct answer. Do not say you will move on. Do not repeat any earlier question.";
         }
 
@@ -310,9 +323,9 @@ internal static class InterviewFlowPlanner
             InterviewStepKind.Wait =>
                 "Your next step: the candidate only acknowledged or paused. Reply with one brief neutral line such as \"Take your time.\" Do not ask a question.",
             InterviewStepKind.Farewell =>
-                "Your next step: the interview is already finished and goodbye was said. Reply with one short goodbye, for example \"Goodbye.\" Do not ask any question.",
+                "Your next step: the interview is ending. If the candidate asked you a question, answer it briefly in character in one sentence. Then say goodbye in one short sentence. Do not ask any question.",
             _ =>
-                "Your next step: all scripted questions have been asked. Thank the candidate for their time and say goodbye in one short sentence. Do not ask any question and do not invite further questions.",
+                "Your next step: all scripted questions have been asked. Thank the candidate for their answers in one short phrase, then ask one short question inviting them to ask you anything. Ask nothing else and do not say goodbye yet.",
         };
     }
 
@@ -341,7 +354,6 @@ internal static class InterviewFlowPlanner
                 }
 
                 break;
-            case InterviewStepKind.Close:
             case InterviewStepKind.Farewell:
                 break;
             default:
@@ -407,6 +419,7 @@ internal static class InterviewFlowPlanner
             InterviewStepKind.Judge => step.NextQuestion ?? "Thank you, that's all the questions I have for today.",
             InterviewStepKind.RepeatCurrent => step.CurrentQuestion ?? "Thank you.",
             InterviewStepKind.Wait => "Take your time.",
+            InterviewStepKind.Close => "Thank you for your answers. Do you want to ask me anything?",
             InterviewStepKind.Farewell => "Thank you for your time today. Goodbye.",
             _ => "Thank you, that's all the questions I have for today. Goodbye.",
         };
