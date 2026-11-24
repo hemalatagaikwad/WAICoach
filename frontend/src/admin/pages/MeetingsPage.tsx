@@ -54,14 +54,50 @@ function canEditMeeting(meeting: MeetingSchedule): boolean {
 
 const AGENDA_MAX_LENGTH = 4000
 
-const initialForm = {
-  title: '',
-  scheduledAt: toDateTimeLocalValue(new Date(Date.now() + 60 * 60 * 1000)),
-  scenarioId: '',
-  userId: '',
-  attendeeEmail: '',
-  agenda: '',
+type MeetingForm = {
+  title: string
+  scheduledAt: string
+  scenarioId: string
+  userId: string
+  attendeeEmail: string
+  agenda: string
 }
+
+function createInitialForm(): MeetingForm {
+  return {
+    title: '',
+    scheduledAt: toDateTimeLocalValue(new Date(Date.now() + 60 * 60 * 1000)),
+    scenarioId: '',
+    userId: '',
+    attendeeEmail: '',
+    agenda: '',
+  }
+}
+
+/** Quick date choices, so the admin does not have to type a date for common cases. */
+function presetDateTime(preset: 'inOneHour' | 'tomorrowMorning'): string {
+  if (preset === 'inOneHour') {
+    return toDateTimeLocalValue(new Date(Date.now() + 60 * 60 * 1000))
+  }
+
+  const tomorrow = new Date()
+  tomorrow.setDate(tomorrow.getDate() + 1)
+  tomorrow.setHours(10, 0, 0, 0)
+  return toDateTimeLocalValue(tomorrow)
+}
+
+function isPastDateTime(value: string): boolean {
+  const time = new Date(value).getTime()
+  return !Number.isNaN(time) && time <= Date.now()
+}
+
+/** Title suggested from the participant and scenario, so the admin only types a title when they want one. */
+function suggestTitle(participant?: ParticipantListItem, scenario?: AdminScenario): string {
+  if (!scenario) return ''
+  return participant ? `${scenario.name} with ${participant.name}` : scenario.name
+}
+
+const timeZoneName = Intl.DateTimeFormat().resolvedOptions().timeZone
 
 export default function MeetingsPage() {
   const { showToast } = useToast()
@@ -73,7 +109,7 @@ export default function MeetingsPage() {
   const [error, setError] = useState<string | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [form, setForm] = useState(initialForm)
+  const [form, setForm] = useState<MeetingForm>(createInitialForm)
   const [shareMeeting, setShareMeeting] = useState<MeetingSchedule | null>(null)
   const [editMeeting, setEditMeeting] = useState<MeetingSchedule | null>(null)
   const [editScheduledAt, setEditScheduledAt] = useState('')
@@ -111,9 +147,47 @@ export default function MeetingsPage() {
     [participants],
   )
 
+  const missingFields = [
+    !form.userId && 'participant',
+    !form.scenarioId && 'scenario',
+    !form.title.trim() && 'title',
+    !form.scheduledAt && 'date and time',
+  ].filter((item): item is string => Boolean(item))
+  const scheduleIsPast = !!form.scheduledAt && isPastDateTime(form.scheduledAt)
+  const canSave = missingFields.length === 0 && !scheduleIsPast && !saving
+
+  function findParticipant(userId: string) {
+    return participantOptions.find((p) => p.id === userId)
+  }
+
+  function findScenario(scenarioId: string) {
+    return scenarios.find((s) => s.id === scenarioId)
+  }
+
+  /** Changing participant or scenario refreshes the title only while the admin has not typed their own. */
+  function changeSelection(field: 'userId' | 'scenarioId', value: string) {
+    setForm((prev) => {
+      const next: MeetingForm = { ...prev, [field]: value }
+      const previousSuggestion = suggestTitle(findParticipant(prev.userId), findScenario(prev.scenarioId))
+      const suggestion = suggestTitle(findParticipant(next.userId), findScenario(next.scenarioId))
+      const titleIsSuggested = prev.title === '' || prev.title === previousSuggestion
+      return { ...next, title: titleIsSuggested && suggestion ? suggestion : prev.title }
+    })
+  }
+
+  function openCreateDialog() {
+    setForm(createInitialForm())
+    setDialogOpen(true)
+  }
+
   async function handleCreate() {
     if (!form.title.trim() || !form.userId || !form.scenarioId || !form.scheduledAt) {
       showToast('Title, participant, scenario, and date are required.', 'warning')
+      return
+    }
+
+    if (isPastDateTime(form.scheduledAt)) {
+      showToast('Pick a date and time in the future.', 'warning')
       return
     }
 
@@ -134,7 +208,7 @@ export default function MeetingsPage() {
       })
       showToast('Meeting scheduled. Share the join link with the learner.', 'success')
       setDialogOpen(false)
-      setForm(initialForm)
+      setForm(createInitialForm())
       setShareMeeting(created)
       await load()
     } catch (err) {
@@ -288,7 +362,7 @@ export default function MeetingsPage() {
         title="Meetings"
         subtitle="Book a Teams meeting. The learner joins in Teams, and WAI Coach calls them for a live voice session."
         actions={
-          <Button variant="contained" onClick={() => setDialogOpen(true)}>
+          <Button variant="contained" onClick={openCreateDialog}>
             Schedule meeting
           </Button>
         }
@@ -415,35 +489,10 @@ export default function MeetingsPage() {
       <Dialog open={dialogOpen} onClose={() => !saving && setDialogOpen(false)} fullWidth maxWidth="sm">
         <DialogTitle>Schedule a meeting</DialogTitle>
         <DialogContent>
-          <Stack spacing={2} sx={{ mt: 1 }}>
+          <Stack spacing={2.5} sx={{ mt: 1 }}>
             <Alert severity="info">
-              <Typography variant="subtitle2" gutterBottom>
-                Helpful tips
-              </Typography>
-              <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
-                <li>Use a short title the participant will recognize in the Teams invite.</li>
-                <li>Pick a future date and time. Editing it later keeps the same Teams join link.</li>
-                <li>Choose an active scenario. Inactive scenarios cannot be scheduled.</li>
-                <li>Attendee email is optional. The selected participant is already invited.</li>
-                <li>
-                  Agenda is optional. Put one topic per line. It appears in the Teams invite, and the coach covers those topics in that order without reading the list aloud.
-                </li>
-              </Box>
+              The learner gets a Teams invite. Choose who and what first, and the title is filled in for you.
             </Alert>
-
-            <TextField
-              label="Title"
-              value={form.title}
-              onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
-            />
-
-            <TextField
-              label="Scheduled date and time"
-              type="datetime-local"
-              value={form.scheduledAt}
-              onChange={(e) => setForm((prev) => ({ ...prev, scheduledAt: e.target.value }))}
-              InputLabelProps={{ shrink: true }}
-            />
 
             <FormControl fullWidth>
               <InputLabel id="meeting-participant">Participant</InputLabel>
@@ -451,7 +500,7 @@ export default function MeetingsPage() {
                 labelId="meeting-participant"
                 label="Participant"
                 value={form.userId}
-                onChange={(e) => setForm((prev) => ({ ...prev, userId: e.target.value }))}
+                onChange={(e) => changeSelection('userId', e.target.value)}
                 disabled={participantOptions.length === 0}
               >
                 {participantOptions.length === 0 ? (
@@ -472,7 +521,7 @@ export default function MeetingsPage() {
                 labelId="meeting-scenario"
                 label="Scenario"
                 value={form.scenarioId}
-                onChange={(e) => setForm((prev) => ({ ...prev, scenarioId: e.target.value }))}
+                onChange={(e) => changeSelection('scenarioId', e.target.value)}
                 disabled={scenarios.length === 0}
               >
                 {scenarios.length === 0 ? (
@@ -487,31 +536,77 @@ export default function MeetingsPage() {
               </Select>
             </FormControl>
 
+            <Box>
+              <TextField
+                label="Date and time"
+                type="datetime-local"
+                fullWidth
+                value={form.scheduledAt}
+                onChange={(e) => setForm((prev) => ({ ...prev, scheduledAt: e.target.value }))}
+                InputLabelProps={{ shrink: true }}
+                error={scheduleIsPast}
+                helperText={scheduleIsPast ? 'Pick a time in the future.' : `Your time zone: ${timeZoneName}`}
+              />
+              <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => setForm((prev) => ({ ...prev, scheduledAt: presetDateTime('inOneHour') }))}
+                >
+                  In 1 hour
+                </Button>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => setForm((prev) => ({ ...prev, scheduledAt: presetDateTime('tomorrowMorning') }))}
+                >
+                  Tomorrow at 10:00
+                </Button>
+              </Stack>
+            </Box>
+
             <TextField
-              label="Attendee email"
-              type="email"
-              value={form.attendeeEmail}
-              onChange={(e) => setForm((prev) => ({ ...prev, attendeeEmail: e.target.value }))}
+              label="Title"
+              fullWidth
+              value={form.title}
+              placeholder="e.g. Kickoff coaching with Priya"
+              onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
+              helperText="Filled in from the participant and scenario. Change it if you like."
             />
 
             <TextField
-              label="Agenda"
+              label="Extra attendee email (optional)"
+              type="email"
+              fullWidth
+              value={form.attendeeEmail}
+              onChange={(e) => setForm((prev) => ({ ...prev, attendeeEmail: e.target.value }))}
+              helperText="The participant is invited automatically. Add someone else here only if needed."
+            />
+
+            <TextField
+              label="Agenda (optional)"
               multiline
               minRows={3}
+              fullWidth
               value={form.agenda}
               onChange={(e) => setForm((prev) => ({ ...prev, agenda: e.target.value }))}
               inputProps={{ maxLength: AGENDA_MAX_LENGTH }}
-              helperText={`Optional. One topic per line. Shown to the participant in the Teams invite and used to guide the AI coach's questions. ${form.agenda.length}/${AGENDA_MAX_LENGTH} characters.`}
+              helperText={`One topic per line. Shown in the Teams invite. ${form.agenda.length}/${AGENDA_MAX_LENGTH}`}
             />
           </Stack>
         </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDialogOpen(false)} disabled={saving}>
-            Cancel
-          </Button>
-          <Button variant="contained" onClick={() => void handleCreate()} disabled={saving}>
-            {saving ? 'Saving…' : 'Save meeting'}
-          </Button>
+        <DialogActions sx={{ px: 3, pb: 2, justifyContent: 'space-between' }}>
+          <Typography variant="caption" color="text.secondary">
+            {missingFields.length > 0 ? `Still needed: ${missingFields.join(', ')}` : ''}
+          </Typography>
+          <Stack direction="row" spacing={1}>
+            <Button onClick={() => setDialogOpen(false)} disabled={saving}>
+              Cancel
+            </Button>
+            <Button variant="contained" onClick={() => void handleCreate()} disabled={!canSave}>
+              {saving ? 'Saving…' : 'Save meeting'}
+            </Button>
+          </Stack>
         </DialogActions>
       </Dialog>
 
