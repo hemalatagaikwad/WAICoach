@@ -90,9 +90,14 @@ public class ConversationAiService : IConversationAiService
 
         // The closing question and the goodbye are fixed lines. The model was skipping the
         // "do you want to ask me anything?" question and saying goodbye immediately.
+        if (step?.Kind == InterviewFlowPlanner.InterviewStepKind.Continue)
+        {
+            return InterviewFlowPlanner.ContinueReply(history);
+        }
+
         if (step?.Kind is InterviewFlowPlanner.InterviewStepKind.Close
             or InterviewFlowPlanner.InterviewStepKind.Farewell
-            or InterviewFlowPlanner.InterviewStepKind.Continue)
+            or InterviewFlowPlanner.InterviewStepKind.Present)
         {
             return InterviewFlowPlanner.FallbackReply(step);
         }

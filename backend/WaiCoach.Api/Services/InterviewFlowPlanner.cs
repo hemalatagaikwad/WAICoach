@@ -32,8 +32,25 @@ internal static class InterviewFlowPlanner
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex RepeatPattern = new(
-        @"\b(repeat|say that again|say again|hear me|can you hear|can't hear|cannot hear|couldn't hear|could not hear|didn't hear|did not hear)\b",
+        @"\b(repeat|say that again|say again|can't hear|cannot hear|couldn't hear|could not hear|didn't hear|did not hear)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // The learner checks that the coach is still there ("Hello?", "can you hear me?").
+    private static readonly Regex PresencePattern = new(
+        @"^\W*(hello|hi|hey)\W*$|\b(hear me|can you hear|are you there|is anyone there|you there)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // A short question to the coach about the interview question itself.
+    private static readonly Regex ClarifyPattern = new(
+        @"^\W*(so\s+)?(which|what do you mean|how|can i|can we|do i|should i|could you|can you|is it|are you|you mean|sorry)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static readonly string[] ContinueLines =
+    [
+        "Please go on.",
+        "Okay, go ahead.",
+        "I'm listening."
+    ];
 
     private static readonly Regex StockPhrasePattern = new(
         @"\b(move on|next new question|next question)\b",
@@ -75,6 +92,8 @@ internal static class InterviewFlowPlanner
         RepeatCurrent,
         Wait,
         Continue,
+        Present,
+        Clarify,
         Close,
         Farewell,
     }
@@ -232,22 +251,33 @@ internal static class InterviewFlowPlanner
             return new InterviewStep(InterviewStepKind.RepeatCurrent, currentQuestion, current, nextQuestion);
         }
 
-        // The coach stayed silent after its last reply, so the learner is still giving the same answer.
-        // A short piece that does not use the question's words is part of that answer, not a new one.
-        var previousAi = ordered.LastOrDefault(m => IsAi(m));
-        if (previousAi is not null
-            && string.IsNullOrWhiteSpace(previousAi.Message)
-            && words <= 12
-            && !GiveUpPattern.IsMatch(last)
-            && !SharesTopic(currentQuestion, last))
-        {
-            return new InterviewStep(InterviewStepKind.Continue, currentQuestion, current, nextQuestion);
-        }
-
         // Messages after the current question. The last one is the candidate's reply being handled now.
         var afterCurrent = ordered.Skip(progress.CurrentPosition + 1).ToList();
         var answeredBefore = afterCurrent.Take(afterCurrent.Count - 1).Any(m => IsUser(m) && IsSubstantive(m.Message));
         var followUpUsed = afterCurrent.Any(m => IsAi(m) && m.Message.Contains('?'));
+
+        // "Hello?" or "can you hear me?": a real interviewer answers that first. The question is
+        // asked again only if the candidate has not started answering it.
+        if (words <= 12 && PresencePattern.IsMatch(last))
+        {
+            return new InterviewStep(
+                InterviewStepKind.Present,
+                answeredBefore ? null : currentQuestion,
+                current,
+                nextQuestion);
+        }
+
+        // A short question about the question itself ("Which example?"): answer it, then ask it again simply.
+        if (words <= 8
+            && last.Contains('?')
+            && ClarifyPattern.IsMatch(last)
+            && !answeredBefore
+            && !followUpUsed
+            && !InterviewQuestionReview.IsNonAnswer(last)
+            && !GiveUpPattern.IsMatch(last))
+        {
+            return new InterviewStep(InterviewStepKind.Clarify, currentQuestion, current, nextQuestion);
+        }
 
         if (InterviewQuestionReview.IsNonAnswer(last) || words <= 2)
         {
@@ -347,7 +377,9 @@ internal static class InterviewFlowPlanner
             InterviewStepKind.Wait =>
                 "Your next step: the candidate only acknowledged or paused. Reply with one brief neutral line such as \"Take your time.\" Do not ask a question.",
             InterviewStepKind.Continue =>
-                "Your next step: the candidate is still answering an earlier question. Say only \"Please continue.\" Do not ask a question.",
+                "Your next step: the candidate is still answering an earlier question. Say only a very short phrase such as \"Please go on.\" Do not ask a question.",
+            InterviewStepKind.Clarify =>
+                $"Your next step: the candidate asked you a short question about this interview question: \"{step.CurrentQuestion}\" Answer it in one short sentence as the interviewer, without giving away the answer, then ask the question again in simpler words. Ask nothing else.",
             InterviewStepKind.Farewell =>
                 "Your next step: the interview is ending. If the candidate asked you a question, answer it briefly in character in one sentence. Then say goodbye in one short sentence. Do not ask any question.",
             _ =>
@@ -392,7 +424,7 @@ internal static class InterviewFlowPlanner
                 break;
         }
 
-        if (step.Kind == InterviewStepKind.Judge && TeachingPattern.IsMatch(reply))
+        if (step.Kind is InterviewStepKind.Judge or InterviewStepKind.Clarify && TeachingPattern.IsMatch(reply))
         {
             return false;
         }
@@ -406,7 +438,8 @@ internal static class InterviewFlowPlanner
 
         var progress = ComputeProgress(items, history);
         var replyStems = Stems(reply);
-        var allowedIndex = step.Kind is InterviewStepKind.FollowUp or InterviewStepKind.RepeatCurrent or InterviewStepKind.Judge
+        var allowedIndex = step.Kind is InterviewStepKind.FollowUp or InterviewStepKind.RepeatCurrent
+            or InterviewStepKind.Judge or InterviewStepKind.Clarify
             ? step.CurrentIndex
             : -1;
 
@@ -446,7 +479,11 @@ internal static class InterviewFlowPlanner
             InterviewStepKind.Judge => step.NextQuestion ?? "Thank you, that's all the questions I have for today.",
             InterviewStepKind.RepeatCurrent => step.CurrentQuestion ?? "Thank you.",
             InterviewStepKind.Wait => "Take your time.",
-            InterviewStepKind.Continue => "Please continue.",
+            InterviewStepKind.Continue => ContinueLines[0],
+            InterviewStepKind.Present => string.IsNullOrWhiteSpace(step.CurrentQuestion)
+                ? "Yes, I can hear you. Please go ahead."
+                : $"Yes, I can hear you. {step.CurrentQuestion}",
+            InterviewStepKind.Clarify => $"Of course. {step.CurrentQuestion}",
             InterviewStepKind.Close => "Thank you for your answers. Do you want to ask me anything?",
             InterviewStepKind.Farewell => "Thank you for your time today. Goodbye.",
             _ => "Thank you, that's all the questions I have for today. Goodbye.",
@@ -524,16 +561,12 @@ internal static class InterviewFlowPlanner
     }
 
     /// <summary>
-    /// True when the coach should say nothing this turn. The learner is still speaking, or the coach
-    /// already said "Take your time." and should not repeat it. Used for spoken replies only.
+    /// True when the coach should not say "Take your time." again right after saying it. That is the
+    /// only silent step. Every other reply is spoken, so the learner is never left wondering.
+    /// Used for spoken replies only.
     /// </summary>
     internal static bool IsSilentStep(InterviewStep step, IReadOnlyList<ConversationMessage> history)
     {
-        if (step.Kind == InterviewStepKind.Continue)
-        {
-            return true;
-        }
-
         if (step.Kind != InterviewStepKind.Wait)
         {
             return false;
@@ -541,8 +574,7 @@ internal static class InterviewFlowPlanner
 
         var lastAi = history.Where(m => IsAi(m)).OrderBy(m => m.CreatedAt).LastOrDefault();
         return lastAi is not null
-            && (string.IsNullOrWhiteSpace(lastAi.Message)
-                || lastAi.Message.Trim().Equals("Take your time.", StringComparison.OrdinalIgnoreCase));
+            && lastAi.Message.Trim().Equals("Take your time.", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>True when the answer uses a key word from the question.</summary>
@@ -575,6 +607,15 @@ internal static class InterviewFlowPlanner
             return false;
         }
 
+        // At most three "go on" lines in a row, so the coach never keeps the learner on an old question.
+        var recentCoachLines = ordered.Where(m => IsAi(m)).TakeLast(3).ToList();
+        if (recentCoachLines.Count == 3 && recentCoachLines.All(m => IsContinueLine(m.Message)))
+        {
+            return false;
+        }
+
+        // Only a clear sign counts: the reply uses words from an earlier question, for example the
+        // rest of an answer the learner was still giving when the coach moved on.
         for (var i = 0; i < current; i++)
         {
             if (SharesTopic(items[i], last))
@@ -583,42 +624,19 @@ internal static class InterviewFlowPlanner
             }
         }
 
-        if (current <= 0)
-        {
-            return false;
-        }
-
-        var previousPosition = -1;
-        for (var i = 0; i < progress.CurrentPosition; i++)
-        {
-            if (IsAi(ordered[i]) && MatchItem(ordered[i].Message, items) == current - 1)
-            {
-                previousPosition = i;
-            }
-        }
-
-        if (previousPosition < 0)
-        {
-            return false;
-        }
-
-        var previousReplies = ordered
-            .Skip(previousPosition + 1)
-            .Take(progress.CurrentPosition - previousPosition - 1)
-            .Where(message => IsUser(message) && !InterviewQuestionReview.IsNonAnswer(message.Message))
-            .ToList();
-        if (previousReplies.Count == 0 || previousReplies.Any(message => SharesTopic(items[current - 1], message.Message)))
-        {
-            return false;
-        }
-
-        var missesHere = ordered
-            .Skip(progress.CurrentPosition + 1)
-            .Count(message => IsUser(message)
-                && !InterviewQuestionReview.IsNonAnswer(message.Message)
-                && !SharesTopic(currentQuestion, message.Message));
-        return missesHere <= 2;
+        return false;
     }
+
+    /// <summary>A short spoken "go on" line. The line changes so the coach does not sound like a script.</summary>
+    internal static string ContinueReply(IReadOnlyList<ConversationMessage> history)
+    {
+        var used = history.Count(m => IsAi(m) && IsContinueLine(m.Message));
+        return ContinueLines[used % ContinueLines.Length];
+    }
+
+    internal static bool IsContinueLine(string? text)
+        => !string.IsNullOrWhiteSpace(text)
+            && ContinueLines.Any(line => line.Equals(text.Trim(), StringComparison.OrdinalIgnoreCase));
 
     private sealed record Progress(
         List<ConversationMessage> Ordered,
