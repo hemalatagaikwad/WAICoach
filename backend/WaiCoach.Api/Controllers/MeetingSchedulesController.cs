@@ -22,6 +22,7 @@ public class MeetingSchedulesController : ControllerBase
     private readonly AppOptions _appOptions;
     private readonly MicrosoftGraphOptions _graphOptions;
     private readonly ILogger<MeetingSchedulesController> _logger;
+    private readonly IMeetingJoinGate _joinGate;
 
     public MeetingSchedulesController(
         WaiCoachDbContext db,
@@ -32,8 +33,10 @@ public class MeetingSchedulesController : ControllerBase
         ILiveMediaWorkerNotifier liveWorker,
         IOptions<AppOptions> appOptions,
         IOptions<MicrosoftGraphOptions> graphOptions,
-        ILogger<MeetingSchedulesController> logger)
+        ILogger<MeetingSchedulesController> logger,
+        IMeetingJoinGate joinGate)
     {
+        _joinGate = joinGate;
         _db = db;
         _calendarService = calendarService;
         _practiceSessionService = practiceSessionService;
@@ -442,6 +445,10 @@ public class MeetingSchedulesController : ControllerBase
         meeting.UpdatedAt = DateTime.UtcNow;
         await _db.SaveChangesAsync(cancellationToken);
 
+        // The coach may still be in the Teams meeting. Leave it now, after the completion is saved,
+        // so Teams stops showing the meeting as started.
+        await HangUpAttachedCallAsync(meeting, cancellationToken);
+
         var feedbackToNotify = generatedFeedback ?? session?.Feedback?.ToDto();
         if (feedbackToNotify is not null && generatedFeedback is not null)
         {
@@ -532,6 +539,38 @@ public class MeetingSchedulesController : ControllerBase
         Guid id,
         CancellationToken cancellationToken)
     {
+        // A double-click or retry while a join is running gets a clear 409 instead of a second join.
+        using var joinLock = _joinGate.TryEnter(id);
+        if (joinLock is null)
+        {
+            return Conflict(new
+            {
+                code = "join_in_progress",
+                message = "This meeting is already connecting. Please wait a moment.",
+                traceId = HttpContext.TraceIdentifier,
+            });
+        }
+
+        using var logScope = _logger.BeginScope(new Dictionary<string, object?>
+        {
+            ["MeetingId"] = id,
+            ["TraceId"] = HttpContext.TraceIdentifier,
+        });
+
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var result = await JoinLiveCoreAsync(id, cancellationToken);
+        var statusCode = (result.Result as ObjectResult)?.StatusCode ?? StatusCodes.Status200OK;
+        _logger.LogInformation(
+            "Live join finished with HTTP {StatusCode} in {ElapsedMs} ms.",
+            statusCode,
+            stopwatch.ElapsedMilliseconds);
+        return result;
+    }
+
+    private async Task<ActionResult<MeetingScheduleDto>> JoinLiveCoreAsync(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
         var meeting = await _db.MeetingSchedules
             .Include(x => x.Scenario)
             .Include(x => x.User)
@@ -555,7 +594,13 @@ public class MeetingSchedulesController : ControllerBase
         catch (ClaudeApiException ex)
         {
             _logger.LogError(ex, "Failed to start coaching session for live join on meeting {MeetingId}", id);
-            return StatusCode(502, new { message = "Unable to start conversation with AI customer.", detail = ex.Message });
+            // Raw exception text stays in the log; the learner gets a short message plus a trace id for support.
+            return StatusCode(502, new
+            {
+                code = "session_start_failed",
+                message = "WAI Coach could not start your coaching session. Please try again.",
+                traceId = HttpContext.TraceIdentifier,
+            });
         }
 
         var liveReady = await _liveWorker.IsLiveMediaConfiguredAsync(cancellationToken) == true;
@@ -613,12 +658,12 @@ public class MeetingSchedulesController : ControllerBase
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "One-to-one coach call failed during Join live {MeetingId}.", id);
+                // Infrastructure details (Graph, tunnel, mailbox) are logged above, not returned to the learner.
                 return StatusCode(StatusCodes.Status503ServiceUnavailable, new
                 {
-                    message = "WAI Coach could not start a real-time two-way call. Check Graph calling, ngrok, and the learner's Microsoft 365 email.",
-                    detail = liveReady && !string.IsNullOrWhiteSpace(joinWait?.LastTerminateReason)
-                        ? joinWait.LastTerminateReason
-                        : ex.Message
+                    code = "live_join_unavailable",
+                    message = "WAI Coach could not connect right now. Please try again in a minute.",
+                    traceId = HttpContext.TraceIdentifier,
                 });
             }
         }
@@ -630,6 +675,45 @@ public class MeetingSchedulesController : ControllerBase
 
         var updated = await LoadMeetingAsync(meeting.Id, cancellationToken);
         return Ok(ToDto(updated!));
+    }
+
+    /// <summary>
+    /// Leaves the Teams meeting when a coach call is still attached to a completed meeting.
+    /// Completing in the web app only changes the database, so without this the coach stays in the call.
+    /// </summary>
+    private async Task HangUpAttachedCallAsync(MeetingSchedule meeting, CancellationToken cancellationToken)
+    {
+        var callId = meeting.AcsCallConnectionId;
+        if (string.IsNullOrWhiteSpace(callId))
+        {
+            return;
+        }
+
+        if (MeetingVoiceCallService.IsLiveWorkerJoinMarker(callId))
+        {
+            var left = await _liveWorker.RequestHangUpAsync(meeting.Id, cancellationToken);
+            if (!left)
+            {
+                _logger.LogWarning(
+                    "Meeting {MeetingId} is completed, but the live media worker could not be reached to leave the Teams meeting. Restart TeamsLiveMediaWorker if Teams still shows it as started.",
+                    meeting.Id);
+            }
+
+            return;
+        }
+
+        try
+        {
+            await _calendarService.HangUpCallAsync(callId, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Could not hang up Teams call {CallId} for completed meeting {MeetingId}.",
+                callId,
+                meeting.Id);
+        }
     }
 
     private async Task EnsureCoachingSessionAsync(MeetingSchedule meeting, CancellationToken cancellationToken)
@@ -671,6 +755,7 @@ public class MeetingSchedulesController : ControllerBase
     {
         var dto = MeetingScheduleMapper.ToDto(meeting, _appOptions);
         dto.TwoWayPeerCall = _voiceCallService.IsTwoWayPeerCall(meeting.AcsCallConnectionId);
+        dto.JoinState = MeetingJoinState.Resolve(dto.Status, meeting.AcsCallConnectionId, dto.TwoWayPeerCall);
         return dto;
     }
 

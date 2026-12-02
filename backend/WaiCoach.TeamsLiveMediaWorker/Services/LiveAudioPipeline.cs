@@ -27,6 +27,10 @@ public sealed class LiveAudioPipeline
         "goodbye", "good bye", "finish", "complete the meeting", "hang up"
     ];
 
+    // Ends the call only when the whole utterance is this phrase. "good by" appears inside normal
+    // sentences ("this looks good by the way"), so matching it anywhere would end meetings early.
+    private static readonly string[] WholeUtteranceEndPhrases = ["good by"];
+
     private static readonly string[] PoliteWords =
     [
         "ok", "okay", "alright", "so", "yes", "yeah", "thank you", "thanks", "um", "uh"
@@ -814,8 +818,19 @@ public sealed class LiveAudioPipeline
         }
 
         var value = text.Trim().ToLowerInvariant();
-        return EndPhrases.Any(p => value.Contains(p, StringComparison.Ordinal));
+        if (EndPhrases.Any(p => value.Contains(p, StringComparison.Ordinal)))
+        {
+            return true;
+        }
+
+        var whole = NormalizeUtterance(value);
+        return WholeUtteranceEndPhrases.Any(p => string.Equals(whole, p, StringComparison.Ordinal));
     }
+
+    private static string NormalizeUtterance(string value)
+        => string.Join(
+            ' ',
+            value.Replace(',', ' ').Trim(' ', '.', '!', '?').Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
     /// <summary>
     /// Interview hang-up check: the utterance must be only an end phrase, optionally wrapped in
@@ -828,8 +843,7 @@ public sealed class LiveAudioPipeline
             return false;
         }
 
-        var normalized = text.Trim().ToLowerInvariant().Replace(',', ' ').Trim(' ', '.', '!', '?');
-        var value = string.Join(' ', normalized.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        var value = NormalizeUtterance(text.Trim().ToLowerInvariant());
         var stripped = true;
         while (stripped && value.Length > 0)
         {
@@ -849,7 +863,8 @@ public sealed class LiveAudioPipeline
             }
         }
 
-        return EndPhrases.Any(p => string.Equals(value, p, StringComparison.Ordinal));
+        return EndPhrases.Concat(WholeUtteranceEndPhrases)
+            .Any(p => string.Equals(value, p, StringComparison.Ordinal));
     }
 
     internal static bool HasVoiceEnergy(byte[] pcm, double rmsThreshold = 1400)

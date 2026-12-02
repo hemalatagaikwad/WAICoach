@@ -75,6 +75,16 @@ app.MapPost("/internal/join/{meetingId:guid}", async (
     return Results.Accepted();
 });
 
+// Called by the API when a meeting is completed in the web app. Leaves the Teams meeting
+// (Teams stops showing it as started) only if the coach is on that meeting.
+app.MapPost("/internal/hangup/{meetingId:guid}", async (
+    Guid meetingId,
+    TeamsCallService calls) =>
+{
+    var hungUp = await calls.HangUpForMeetingAsync(meetingId);
+    return Results.Ok(new { hungUp });
+});
+
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
 app.MapGet("/internal/media-status", (TeamsCallService calls, TeamsMediaService media, TeamsMediaHostValidator validator) =>

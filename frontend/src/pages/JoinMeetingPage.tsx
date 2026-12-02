@@ -5,8 +5,12 @@ import {
   Button,
   Chip,
   CircularProgress,
+  LinearProgress,
   Paper,
   Stack,
+  Step,
+  StepLabel,
+  Stepper,
   Typography,
 } from '@mui/material'
 import { ChatBubbleOutline, Groups, MicNone, PhoneInTalk } from '@mui/icons-material'
@@ -16,15 +20,17 @@ import { callMeetingLearner, completeMeeting, getMeeting, joinMeeting, joinMeeti
 import { setCurrentUserId } from '../currentUser'
 import {
   feedbackPath,
-  isTeamsPath,
-  meetingCanViewFeedback,
-  teamsBotJoinChatUrl,
-  joinLiveStatusMessage,
   isInMeetingCoachJoin,
+  isTeamsPath,
+  joinLiveStatusMessage,
+  meetingCanViewFeedback,
   openTeamsMeetingWindow,
+  resolveNativeTeamsJoinUrl,
+  teamsBotJoinChatUrl,
   textPracticePath,
   voicePracticePath,
 } from '../utils/appRoutes'
+import { LIVE_JOIN_STEPS, formatElapsed, friendlyJoinError, liveJoinStepIndex } from '../utils/liveJoin'
 import type { MeetingSchedule } from '../types'
 
 type JoinMode = 'text' | 'voice'
@@ -43,10 +49,22 @@ export default function JoinMeetingPage() {
   const [joining, setJoining] = useState<JoinMode | null>(null)
   const [ringing, setRinging] = useState(false)
   const [liveJoining, setLiveJoining] = useState(false)
+  const [liveElapsed, setLiveElapsed] = useState(0)
   const [liveWaiting, setLiveWaiting] = useState(false)
   const [ending, setEnding] = useState(false)
   const [callHint, setCallHint] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [errorRetry, setErrorRetry] = useState<(() => void) | null>(null)
+
+  function showError(message: string, retry?: () => void) {
+    setError(message)
+    setErrorRetry(retry ? () => retry : null)
+  }
+
+  function clearError() {
+    setError(null)
+    setErrorRetry(null)
+  }
 
   useEffect(() => {
     let active = true
@@ -54,13 +72,13 @@ export default function JoinMeetingPage() {
     async function load() {
       if (!meetingId) return
       setLoading(true)
-      setError(null)
+      clearError()
       try {
         const data = await getMeeting(meetingId)
         if (!active) return
         setMeeting(data)
       } catch (err) {
-        if (active) setError(getApiErrorMessage(err, 'Unable to load this meeting.'))
+        if (active) showError(getApiErrorMessage(err, 'Unable to load this meeting.'))
       } finally {
         if (active) setLoading(false)
       }
@@ -71,6 +89,16 @@ export default function JoinMeetingPage() {
       active = false
     }
   }, [meetingId])
+
+  // Elapsed-time counter for the live join progress panel.
+  useEffect(() => {
+    if (!liveJoining) return
+    const started = Date.now()
+    const timer = window.setInterval(() => {
+      setLiveElapsed(Math.floor((Date.now() - started) / 1000))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [liveJoining])
 
   useEffect(() => {
     if (!meeting || !inTeams || autoJoined.current) return
@@ -84,10 +112,11 @@ export default function JoinMeetingPage() {
       })
   }, [meeting, inTeams])
 
+  // Secondary option: WAI Coach rings the learner one-to-one instead of joining the meeting.
   async function startTwoWayCall() {
     if (!meeting || ringing) return
     setRinging(true)
-    setError(null)
+    clearError()
     setCallHint(null)
     try {
       setCurrentUserId(meeting.userId)
@@ -96,21 +125,24 @@ export default function JoinMeetingPage() {
       await callMeetingLearner(updated.id)
       setCallHint('WAI Coach is calling you in Teams. Answer it and just talk — the coach can hear you.')
     } catch (err) {
-      setError(getApiErrorMessage(err, 'Unable to start the two-way coach call.'))
+      showError(
+        friendlyJoinError(err, 'Unable to start the two-way coach call.'),
+        () => void startTwoWayCall(),
+      )
     } finally {
       setRinging(false)
     }
   }
 
-  async function startLiveMeeting() {
+  // Primary action. Opens Teams, then the API tries live audio and falls back to a call.
+  async function startLiveMeeting(openTeams = true) {
     if (!meeting || liveJoining) return
     setLiveJoining(true)
-    setError(null)
+    setLiveElapsed(0)
+    clearError()
     setCallHint(null)
-    const openedTeams = openTeamsMeetingWindow(meeting)
-    if (openedTeams) {
-      setCallHint('Teams is opening. If live audio connects, speak in the meeting. Otherwise WAI Coach will ring you for a one-to-one call — answer it to talk in real time.')
-    }
+    // Must run synchronously inside the click handler so the browser does not block it.
+    if (openTeams) openTeamsMeetingWindow(meeting)
     try {
       setCurrentUserId(meeting.userId)
       const updated = await joinMeetingLive(meeting.id)
@@ -120,7 +152,11 @@ export default function JoinMeetingPage() {
         setLiveWaiting(true)
       }
     } catch (err) {
-      setError(getApiErrorMessage(err, 'Unable to start live join.'))
+      // Teams already opened on the first attempt, so a retry does not open it again.
+      showError(
+        friendlyJoinError(err, 'Unable to start live join.'),
+        () => void startLiveMeeting(false),
+      )
     } finally {
       setLiveJoining(false)
     }
@@ -134,7 +170,7 @@ export default function JoinMeetingPage() {
     }
 
     setJoining(mode)
-    setError(null)
+    clearError()
     try {
       setCurrentUserId(meeting.userId)
       const updated = await joinMeeting(meeting.id, meeting.userId)
@@ -154,7 +190,7 @@ export default function JoinMeetingPage() {
           : textPracticePath(updated.sessionId, inTeams, meeting.id),
       )
     } catch (err) {
-      setError(getApiErrorMessage(err, 'Unable to join this meeting.'))
+      showError(getApiErrorMessage(err, 'Unable to join this meeting.'))
       setJoining(null)
     }
   }
@@ -185,7 +221,7 @@ export default function JoinMeetingPage() {
         } else if (data.status === 'Completed') {
           setLiveWaiting(false)
           if (data.sessionId && !data.hasFeedback) {
-            setError('The meeting ended, but feedback needs at least one spoken learner turn.')
+            showError('The meeting ended, but feedback needs at least one spoken learner turn.')
           }
         }
       } catch {
@@ -201,7 +237,7 @@ export default function JoinMeetingPage() {
   async function endLiveAndGetFeedback() {
     if (!meeting || ending) return
     setEnding(true)
-    setError(null)
+    clearError()
     try {
       const updated = await completeMeeting(meeting.id)
       setMeeting(updated)
@@ -209,10 +245,10 @@ export default function JoinMeetingPage() {
       if (updated.sessionId && updated.hasFeedback) {
         navigate(feedbackPath(updated.sessionId, inTeams))
       } else if (updated.sessionId) {
-        setError('The meeting ended, but feedback needs at least one spoken learner turn.')
+        showError('The meeting ended, but feedback needs at least one spoken learner turn.')
       }
     } catch (err) {
-      setError(getApiErrorMessage(err, 'Unable to complete meeting.'))
+      showError(getApiErrorMessage(err, 'Unable to complete meeting.'))
     } finally {
       setEnding(false)
     }
@@ -231,6 +267,10 @@ export default function JoinMeetingPage() {
   }
 
   const completed = meeting.status === 'Completed' || meetingCanViewFeedback(meeting)
+  // The coach is already in the Teams meeting, so show a status card instead of join options.
+  const coachInMeeting = liveWaiting || isInMeetingCoachJoin(meeting)
+  const nativeTeamsUrl = resolveNativeTeamsJoinUrl(meeting)
+  const busy = liveJoining || ringing || joining !== null
 
   return (
     <Stack spacing={3}>
@@ -239,12 +279,25 @@ export default function JoinMeetingPage() {
           Join coaching meeting
         </Typography>
         <Typography color="text.secondary">
-          For a spoken back-and-forth, let WAI Coach call you in Teams. Answer that incoming
-          one-to-one call — the coach can hear you and will reply out loud.
+          Join the Teams meeting and talk to WAI Coach in real time. If live audio cannot connect,
+          WAI Coach calls you one-to-one instead.
         </Typography>
       </Box>
 
-      {error ? <Alert severity="error">{error}</Alert> : null}
+      {error ? (
+        <Alert
+          severity="error"
+          action={
+            errorRetry ? (
+              <Button color="inherit" size="small" onClick={() => errorRetry()}>
+                Try again
+              </Button>
+            ) : undefined
+          }
+        >
+          {error}
+        </Alert>
+      ) : null}
 
       <Paper sx={{ p: 3 }}>
         <Stack spacing={1.5}>
@@ -286,57 +339,75 @@ export default function JoinMeetingPage() {
             </Button>
           ) : null}
         </Paper>
+      ) : coachInMeeting ? (
+        <Paper sx={{ p: 3, border: '1px solid', borderColor: 'success.main' }}>
+          <Stack spacing={2} alignItems="flex-start">
+            <Stack direction="row" spacing={1} alignItems="center">
+              <Chip size="small" color="success" label="In meeting" />
+              <Typography variant="h6">WAI Coach is in the meeting</Typography>
+            </Stack>
+            <Typography color="text.secondary">{joinLiveStatusMessage(meeting)}</Typography>
+            <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
+              <Button variant="contained" disabled={ending} onClick={() => void endLiveAndGetFeedback()}>
+                {ending ? 'Ending…' : 'End & get feedback'}
+              </Button>
+              {nativeTeamsUrl ? (
+                <Button variant="outlined" onClick={() => openTeamsMeetingWindow(meeting)}>
+                  Rejoin Teams meeting
+                </Button>
+              ) : null}
+            </Stack>
+            <Typography variant="caption" color="text.secondary">
+              Leave the Teams meeting when you are done. Feedback is generated automatically.
+            </Typography>
+          </Stack>
+        </Paper>
       ) : (
         <Stack spacing={2}>
           <ModeCard
-            title="Talk to WAI Coach"
-            description="WAI Coach rings you in Teams as a one-to-one call. Speak normally — the coach hears you and answers out loud."
-            icon={<PhoneInTalk />}
-            disabled={ringing || liveJoining || joining !== null}
-            loading={ringing}
-            primary
-            onClick={() => void startTwoWayCall()}
-          />
-          {callHint ? <Alert severity="info">{callHint}</Alert> : null}
-          {(liveWaiting || isInMeetingCoachJoin(meeting)) && (
-            <Paper sx={{ p: 2 }}>
-              <Stack spacing={1.5} alignItems="flex-start">
-                <Typography color="text.secondary" variant="body2">
-                  Leave the Teams meeting when you are done. Feedback is generated automatically,
-                  or click End &amp; get feedback.
-                </Typography>
-                <Button
-                  variant="contained"
-                  disabled={ending}
-                  onClick={() => void endLiveAndGetFeedback()}
-                >
-                  {ending ? 'Ending…' : 'End & get feedback'}
-                </Button>
-              </Stack>
-            </Paper>
-          )}
-          <ModeCard
-            title="Join live in Teams meeting"
-            description="Opens the Teams meeting and tries live in-meeting audio. If that cannot connect, WAI Coach rings you on a one-to-one call for real-time two-way voice."
+            title="Join meeting"
+            description="Opens the Teams meeting and connects WAI Coach to live audio. If audio cannot connect within about a minute, WAI Coach calls you one-to-one so you can still talk."
             icon={<Groups />}
-            disabled={liveJoining || ringing || joining !== null}
+            disabled={busy}
             loading={liveJoining}
+            primary
             onClick={() => void startLiveMeeting()}
           />
+
+          {liveJoining ? <LiveJoinProgress elapsedSeconds={liveElapsed} /> : null}
+          {callHint && !liveJoining ? <Alert severity="info">{callHint}</Alert> : null}
+
+          <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
+            <Typography variant="body2" color="text.secondary">
+              Cannot join the meeting?
+            </Typography>
+            <Button
+              size="small"
+              startIcon={<PhoneInTalk />}
+              disabled={busy}
+              onClick={() => void startTwoWayCall()}
+            >
+              {ringing ? 'Calling you…' : 'Call me instead (one-to-one)'}
+            </Button>
+          </Stack>
+
+          <Typography variant="subtitle2" color="text.secondary">
+            Other options
+          </Typography>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
             <ModeCard
               title="Chat with AI"
-              description="Optional: continue in the Teams chat tab instead of a live call."
+              description="Continue in the Teams chat tab instead of a live call."
               icon={<ChatBubbleOutline />}
-              disabled={joining !== null || ringing || liveJoining}
+              disabled={busy}
               loading={joining === 'text'}
               onClick={() => void startSession('text')}
             />
             <ModeCard
               title="Practice with microphone"
-              description="Optional web microphone page instead of a Teams call."
+              description="Use the web microphone page instead of a Teams call."
               icon={<MicNone />}
-              disabled={joining !== null || ringing || liveJoining}
+              disabled={busy}
               loading={joining === 'voice'}
               onClick={() => void startSession('voice')}
             />
@@ -344,6 +415,33 @@ export default function JoinMeetingPage() {
         </Stack>
       )}
     </Stack>
+  )
+}
+
+function LiveJoinProgress({ elapsedSeconds }: { elapsedSeconds: number }) {
+  const activeStep = liveJoinStepIndex(elapsedSeconds)
+  return (
+    <Paper sx={{ p: 2 }} role="status">
+      <Stack spacing={1.5}>
+        <Stack direction="row" justifyContent="space-between" alignItems="center">
+          <Typography variant="subtitle2">Connecting WAI Coach to the meeting</Typography>
+          <Typography variant="caption" color="text.secondary">
+            Elapsed {formatElapsed(elapsedSeconds)}
+          </Typography>
+        </Stack>
+        <LinearProgress />
+        <Stepper activeStep={activeStep} orientation="vertical">
+          {LIVE_JOIN_STEPS.map((label) => (
+            <Step key={label}>
+              <StepLabel>{label}</StepLabel>
+            </Step>
+          ))}
+        </Stepper>
+        <Typography variant="caption" color="text.secondary">
+          Progress is an estimate. This usually takes under a minute.
+        </Typography>
+      </Stack>
+    </Paper>
   )
 }
 

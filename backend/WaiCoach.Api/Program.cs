@@ -44,6 +44,7 @@ builder.Services.AddSingleton<ISpeechService, AzureSpeechService>();
 builder.Services.AddSingleton<IScenarioVoiceResolver, ScenarioVoiceResolver>();
 builder.Services.AddSingleton<CallAudioCache>();
 builder.Services.AddSingleton<IMeetingVoiceCallService, MeetingVoiceCallService>();
+builder.Services.AddSingleton<IMeetingJoinGate, MeetingJoinGate>();
 builder.Services.AddHostedService<MeetingCallJoinWorker>();
 builder.Services.AddScoped<IPracticeSessionService, PracticeSessionService>();
 builder.Services.AddHttpClient<IGraphCalendarService, GraphCalendarService>(client =>

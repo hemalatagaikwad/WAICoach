@@ -126,6 +126,7 @@ public sealed class LiveAudioPipelineTests
     [Theory]
     [InlineData("goodbye")]
     [InlineData("Good bye.")]
+    [InlineData("good by")]
     [InlineData("that's all")]
     [InlineData("end the meeting")]
     public void EndPhrase_MatchesCallLearnerHangUp(string text)
@@ -137,6 +138,15 @@ public sealed class LiveAudioPipelineTests
     public void NormalUtterance_IsNotEndPhrase()
     {
         Assert.False(LiveAudioPipeline.IsEndPhrase("Let's start the kickoff."));
+    }
+
+    [Theory]
+    [InlineData("this looks good by the way")]
+    [InlineData("it's good by default")]
+    [InlineData("good by the end of the week we will ship it")]
+    public void GoodBy_InsideSentence_DoesNotEndCall(string text)
+    {
+        Assert.False(LiveAudioPipeline.IsEndPhrase(text));
     }
 
     [Theory]

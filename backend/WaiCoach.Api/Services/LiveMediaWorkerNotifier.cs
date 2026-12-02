@@ -7,6 +7,12 @@ public interface ILiveMediaWorkerNotifier
 {
     Task<bool> NotifyJoinAsync(Guid meetingId, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Asks the VM worker to leave the Teams meeting if its live call belongs to <paramref name="meetingId"/>.
+    /// Returns false when the worker could not be reached.
+    /// </summary>
+    Task<bool> RequestHangUpAsync(Guid meetingId, CancellationToken cancellationToken = default);
+
     /// <summary>True when the VM worker can join with live meeting audio. Null if the worker is unreachable.</summary>
     Task<bool?> IsLiveMediaConfiguredAsync(CancellationToken cancellationToken = default);
 
@@ -87,6 +93,42 @@ public sealed class LiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
                 _logger.LogWarning(
                     ex,
                     "Could not reach TeamsLiveMediaWorker at {Origin} for meeting {MeetingId}.",
+                    origin,
+                    meetingId);
+            }
+        }
+
+        return false;
+    }
+
+    public async Task<bool> RequestHangUpAsync(Guid meetingId, CancellationToken cancellationToken = default)
+    {
+        foreach (var origin in _options.NotifyCandidates())
+        {
+            var uri = $"{origin}/internal/hangup/{meetingId:D}";
+            try
+            {
+                using var response = await _httpClient.PostAsync(uri, content: null, cancellationToken);
+                if (response.IsSuccessStatusCode)
+                {
+                    _logger.LogInformation(
+                        "Asked TeamsLiveMediaWorker at {Origin} to leave the Teams meeting for {MeetingId}.",
+                        origin,
+                        meetingId);
+                    return true;
+                }
+
+                _logger.LogWarning(
+                    "TeamsLiveMediaWorker at {Origin} returned HTTP {Status} for hang-up {MeetingId}.",
+                    origin,
+                    (int)response.StatusCode,
+                    meetingId);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Could not reach TeamsLiveMediaWorker at {Origin} to leave meeting {MeetingId}.",
                     origin,
                     meetingId);
             }

@@ -23,6 +23,8 @@ public class MeetingScheduleDto
     public string? AcsCallConnectionId { get; set; }
     /// <summary>True when the coach placed a 1:1 Teams call that can hear the learner and reply.</summary>
     public bool TwoWayPeerCall { get; set; }
+    /// <summary>Derived live-join state: NotJoined, SessionStarted, InMeeting, LiveAudio, OneToOneCall, or Ended.</summary>
+    public string JoinState { get; set; } = "NotJoined";
     public bool HasTeamsMeeting { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }

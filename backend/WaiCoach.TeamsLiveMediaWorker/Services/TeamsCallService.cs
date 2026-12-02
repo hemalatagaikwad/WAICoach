@@ -364,6 +364,25 @@ public sealed class TeamsCallService
         return await client.ProcessNotificationAsync(request).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Hangs up only when the current or most recent Teams call belongs to <paramref name="meetingId"/>.
+    /// Used when the web app completes a meeting, so the coach leaves the Teams meeting too without
+    /// touching a call that is joining a different meeting.
+    /// </summary>
+    public async Task<bool> HangUpForMeetingAsync(Guid meetingId)
+    {
+        lock (_gate)
+        {
+            if (_activeMeetingId != meetingId && _lastJoinMeetingId != meetingId)
+            {
+                return false;
+            }
+        }
+
+        await HangUpAsync().ConfigureAwait(false);
+        return true;
+    }
+
     public async Task HangUpAsync()
     {
         var call = Interlocked.Exchange(ref _call, null);

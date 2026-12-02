@@ -241,6 +241,47 @@ public class MeetingSchedulesControllerTests
         Assert.Equal(StatusCodes.Status403Forbidden, forbidden.StatusCode);
     }
 
+    [Fact]
+    public async Task JoinLive_WhenJoinAlreadyRunning_ReturnsConflictWithoutStartingAnotherJoin()
+    {
+        using var db = CreateDb();
+        var (scenario, owner) = await SeedScenarioAndUserAsync(db);
+        var meeting = await SeedMeetingAsync(db, scenario, owner, status: "Scheduled");
+        var gate = new MeetingJoinGate();
+        using var inFlight = gate.TryEnter(meeting.Id);
+        var controller = CreateController(db, new FakeGraphCalendarService(), gate);
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext()
+        };
+
+        var result = await controller.JoinLive(meeting.Id, CancellationToken.None);
+
+        var conflict = Assert.IsType<ConflictObjectResult>(result.Result);
+        Assert.Equal(StatusCodes.Status409Conflict, conflict.StatusCode);
+        // The gate entry belongs to the test, so the meeting must still be locked afterwards.
+        Assert.Null(gate.TryEnter(meeting.Id));
+    }
+
+    [Fact]
+    public async Task JoinLive_CompletedMeeting_ReturnsEndedJoinState()
+    {
+        using var db = CreateDb();
+        var (scenario, owner) = await SeedScenarioAndUserAsync(db);
+        var meeting = await SeedMeetingAsync(db, scenario, owner, status: "Completed");
+        var controller = CreateController(db, new FakeGraphCalendarService());
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext()
+        };
+
+        var result = await controller.JoinLive(meeting.Id, CancellationToken.None);
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var dto = Assert.IsType<MeetingScheduleDto>(ok.Value);
+        Assert.Equal(MeetingJoinState.Ended, dto.JoinState);
+    }
+
     private static WaiCoachDbContext CreateDb()
     {
         var options = new DbContextOptionsBuilder<WaiCoachDbContext>()
@@ -305,9 +346,65 @@ public class MeetingSchedulesControllerTests
         return meeting;
     }
 
+    [Fact]
+    public async Task CompleteMeeting_WhileLiveWorkerIsInTeams_AsksWorkerToLeaveTheMeeting()
+    {
+        using var db = CreateDb();
+        var (scenario, user) = await SeedScenarioAndUserAsync(db);
+        var meeting = await SeedActiveMeetingWithSessionAsync(db, scenario, user, MeetingVoiceCallService.LiveWorkerJoinMarker);
+        var worker = new RecordingLiveMediaWorkerNotifier();
+        var controller = CreateController(db, new FakeGraphCalendarService(), liveWorker: worker);
+
+        var result = await controller.CompleteMeeting(meeting.Id, CancellationToken.None);
+
+        Assert.IsType<OkObjectResult>(result.Result);
+        Assert.Equal(new[] { meeting.Id }, worker.HangUpRequests);
+        var saved = await db.MeetingSchedules.AsNoTracking().SingleAsync(m => m.Id == meeting.Id);
+        Assert.Equal("Completed", saved.Status);
+    }
+
+    [Fact]
+    public async Task CompleteMeeting_WhileGraphCallIsAttached_HangsUpThatCall()
+    {
+        using var db = CreateDb();
+        var (scenario, user) = await SeedScenarioAndUserAsync(db);
+        var meeting = await SeedActiveMeetingWithSessionAsync(db, scenario, user, "graph-call-1");
+        var calendar = new FakeGraphCalendarService();
+        var controller = CreateController(db, calendar);
+
+        var result = await controller.CompleteMeeting(meeting.Id, CancellationToken.None);
+
+        Assert.IsType<OkObjectResult>(result.Result);
+        Assert.Equal(new[] { "graph-call-1" }, calendar.HangUpCalls);
+    }
+
+    private static async Task<MeetingSchedule> SeedActiveMeetingWithSessionAsync(
+        WaiCoachDbContext db,
+        Scenario scenario,
+        User user,
+        string callConnectionId)
+    {
+        var meeting = await SeedMeetingAsync(db, scenario, user, status: "InProgress");
+        var session = new PracticeSession
+        {
+            Id = Guid.NewGuid(),
+            UserId = user.Id,
+            ScenarioId = scenario.Id,
+            StartedAt = Now,
+            Status = "InProgress"
+        };
+        db.PracticeSessions.Add(session);
+        meeting.SessionId = session.Id;
+        meeting.AcsCallConnectionId = callConnectionId;
+        await db.SaveChangesAsync();
+        return meeting;
+    }
+
     private static MeetingSchedulesController CreateController(
         WaiCoachDbContext db,
-        IGraphCalendarService calendar)
+        IGraphCalendarService calendar,
+        IMeetingJoinGate? joinGate = null,
+        ILiveMediaWorkerNotifier? liveWorker = null)
     {
         return new MeetingSchedulesController(
             db,
@@ -315,10 +412,11 @@ public class MeetingSchedulesControllerTests
             new FakeNotImplementedPracticeSessionService(),
             new FakeNotImplementedVoiceCallService(),
             new FakeNotImplementedFeedbackNotifier(),
-            new FakeNotImplementedLiveMediaWorkerNotifier(),
+            liveWorker ?? new FakeNotImplementedLiveMediaWorkerNotifier(),
             MsOptions.Create(new AppOptions()),
             MsOptions.Create(new MicrosoftGraphOptions()),
-            NullLogger<MeetingSchedulesController>.Instance);
+            NullLogger<MeetingSchedulesController>.Instance,
+            joinGate ?? new MeetingJoinGate());
     }
 }
 
@@ -333,6 +431,7 @@ internal sealed class FakeGraphCalendarService : IGraphCalendarService
     public List<(string UserEmail, string? EventId, DateTime ScheduledAt)> UpdateCalls { get; } = new();
     public CalendarEventResult CreateResult { get; set; } = new() { EventId = "evt-created" };
     public CalendarTimeUpdateResult UpdateResult { get; set; } = CalendarTimeUpdateResult.Updated();
+    public List<string> HangUpCalls { get; } = new();
 
     public Task<CalendarEventResult> CreateCalendarEventAsync(
         string userEmail,
@@ -387,7 +486,10 @@ internal sealed class FakeGraphCalendarService : IGraphCalendarService
         => throw new NotImplementedException();
 
     public Task HangUpCallAsync(string callId, CancellationToken cancellationToken = default)
-        => Task.CompletedTask;
+    {
+        HangUpCalls.Add(callId);
+        return Task.CompletedTask;
+    }
 
     public Task<byte[]?> DownloadRecordingAsync(string location, string? accessToken, CancellationToken cancellationToken = default)
         => throw new NotImplementedException();
@@ -473,4 +575,30 @@ internal sealed class FakeNotImplementedLiveMediaWorkerNotifier : ILiveMediaWork
 
     public Task<LiveMediaSnapshot?> GetSnapshotAsync(CancellationToken cancellationToken = default)
         => Task.FromResult<LiveMediaSnapshot?>(null);
+
+    public Task<bool> RequestHangUpAsync(Guid meetingId, CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
+}
+
+internal sealed class RecordingLiveMediaWorkerNotifier : ILiveMediaWorkerNotifier
+{
+    public List<Guid> HangUpRequests { get; } = new();
+
+    public Task<bool> NotifyJoinAsync(Guid meetingId, CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
+
+    public Task<bool?> IsLiveMediaConfiguredAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult<bool?>(false);
+
+    public Task<LiveJoinWaitResult> WaitUntilMediaAttachedAsync(Guid meetingId, TimeSpan timeout, CancellationToken cancellationToken = default)
+        => Task.FromResult(new LiveJoinWaitResult(false));
+
+    public Task<LiveMediaSnapshot?> GetSnapshotAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult<LiveMediaSnapshot?>(null);
+
+    public Task<bool> RequestHangUpAsync(Guid meetingId, CancellationToken cancellationToken = default)
+    {
+        HangUpRequests.Add(meetingId);
+        return Task.FromResult(true);
+    }
 }
