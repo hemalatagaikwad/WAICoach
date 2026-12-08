@@ -10,6 +10,9 @@ public interface IMeetingJoinGate
 {
     /// <summary>Returns a releaser when the meeting is free, or null when a join is already running.</summary>
     IDisposable? TryEnter(Guid meetingId);
+
+    /// <summary>True while a POST /join-live request is running for this meeting.</summary>
+    bool IsJoining(Guid meetingId);
 }
 
 public sealed class MeetingJoinGate : IMeetingJoinGate
@@ -18,6 +21,8 @@ public sealed class MeetingJoinGate : IMeetingJoinGate
 
     public IDisposable? TryEnter(Guid meetingId)
         => _active.TryAdd(meetingId, 0) ? new Releaser(this, meetingId) : null;
+
+    public bool IsJoining(Guid meetingId) => _active.ContainsKey(meetingId);
 
     private sealed class Releaser : IDisposable
     {

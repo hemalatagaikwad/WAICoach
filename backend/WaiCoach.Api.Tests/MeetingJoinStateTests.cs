@@ -53,6 +53,20 @@ public class MeetingJoinGateTests
     }
 
     [Fact]
+    public void IsJoining_RefersToActiveGateEntryOnly()
+    {
+        var gate = new MeetingJoinGate();
+        var meetingId = Guid.NewGuid();
+
+        Assert.False(gate.IsJoining(meetingId));
+        using var entered = gate.TryEnter(meetingId);
+        Assert.True(gate.IsJoining(meetingId));
+
+        entered!.Dispose();
+        Assert.False(gate.IsJoining(meetingId));
+    }
+
+    [Fact]
     public void Dispose_CalledTwice_DoesNotReleaseAnotherJoinsLock()
     {
         var gate = new MeetingJoinGate();

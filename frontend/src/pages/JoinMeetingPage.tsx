@@ -8,15 +8,13 @@ import {
   LinearProgress,
   Paper,
   Stack,
-  Step,
-  StepLabel,
-  Stepper,
   Typography,
 } from '@mui/material'
-import { ChatBubbleOutline, Groups, MicNone, PhoneInTalk } from '@mui/icons-material'
+import { CheckCircle, ChatBubbleOutline, Groups, MicNone, PhoneInTalk, RadioButtonUnchecked } from '@mui/icons-material'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import axios from 'axios'
 import { getApiErrorMessage } from '../api/client'
-import { callMeetingLearner, completeMeeting, getMeeting, joinMeeting, joinMeetingLive } from '../api/waiCoachApi'
+import { callMeetingLearner, completeMeeting, getJoinStatus, getMeeting, getSession, joinMeeting, joinMeetingLive } from '../api/waiCoachApi'
 import { setCurrentUserId } from '../currentUser'
 import {
   feedbackPath,
@@ -30,8 +28,8 @@ import {
   textPracticePath,
   voicePracticePath,
 } from '../utils/appRoutes'
-import { LIVE_JOIN_STEPS, formatElapsed, friendlyJoinError, liveJoinStepIndex } from '../utils/liveJoin'
-import type { MeetingSchedule } from '../types'
+import { describeJoinStatus, deriveLiveConversationState, formatElapsed, friendlyJoinError } from '../utils/liveJoin'
+import type { JoinStatus, MeetingSchedule, Message } from '../types'
 
 type JoinMode = 'text' | 'voice'
 
@@ -50,6 +48,10 @@ export default function JoinMeetingPage() {
   const [ringing, setRinging] = useState(false)
   const [liveJoining, setLiveJoining] = useState(false)
   const [liveElapsed, setLiveElapsed] = useState(0)
+  const [joinStatus, setJoinStatus] = useState<JoinStatus | null>(null)
+  const [liveCancelled, setLiveCancelled] = useState(false)
+  const [liveMessages, setLiveMessages] = useState<Message[]>([])
+  const liveAbortRef = useRef<AbortController | null>(null)
   const [liveWaiting, setLiveWaiting] = useState(false)
   const [ending, setEnding] = useState(false)
   const [callHint, setCallHint] = useState<string | null>(null)
@@ -100,6 +102,32 @@ export default function JoinMeetingPage() {
     return () => window.clearInterval(timer)
   }, [liveJoining])
 
+  // #4: Poll real server status while joining instead of guessing from elapsed time.
+  useEffect(() => {
+    const id = meetingId
+    if (!liveJoining || !id) return
+    let active = true
+    async function poll() {
+      try {
+        const status = await getJoinStatus(id as string)
+        if (!active) return
+        setJoinStatus(status)
+        setMeeting(status.meeting)
+        if (status.stage === 'one-to-one-call' || status.stage === 'live-audio-attached' || status.stage === 'in-meeting') {
+          setCallHint(joinLiveStatusMessage(status.meeting))
+        }
+      } catch {
+        // Keep showing the last known stage and elapsed time; progress is not critical.
+      }
+    }
+    void poll()
+    const timer = window.setInterval(() => void poll(), 2000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [liveJoining, meetingId])
+
   useEffect(() => {
     if (!meeting || !inTeams || autoJoined.current) return
     if (meeting.status === 'Completed') return
@@ -139,27 +167,60 @@ export default function JoinMeetingPage() {
     if (!meeting || liveJoining) return
     setLiveJoining(true)
     setLiveElapsed(0)
+    setLiveCancelled(false)
+    setJoinStatus(null)
+    setLiveMessages([])
     clearError()
     setCallHint(null)
+    const controller = new AbortController()
+    liveAbortRef.current = controller
     // Must run synchronously inside the click handler so the browser does not block it.
     if (openTeams) openTeamsMeetingWindow(meeting)
     try {
       setCurrentUserId(meeting.userId)
-      const updated = await joinMeetingLive(meeting.id)
+      const updated = await joinMeetingLive(meeting.id, controller.signal)
+      if (controller.signal.aborted) return
       setMeeting(updated)
       setCallHint(joinLiveStatusMessage(updated))
       if (isInMeetingCoachJoin(updated)) {
         setLiveWaiting(true)
       }
+      // Refresh the real status so the panel reflects the finished join without waiting 2s.
+      try {
+        const status = await getJoinStatus(meeting.id)
+        setJoinStatus(status)
+        setMeeting(status.meeting)
+      } catch {
+        // Keep at least what join-live returned above.
+      }
     } catch (err) {
+      if (axios.isCancel(err) || controller.signal.aborted) {
+        setLiveCancelled(true)
+        setCallHint(
+          'Stopped waiting on this page. The server may still finish joining — if the coach appears below, you can use it. You can use Chat or microphone options now.',
+        )
+        return
+      }
       // Teams already opened on the first attempt, so a retry does not open it again.
       showError(
         friendlyJoinError(err, 'Unable to start live join.'),
         () => void startLiveMeeting(false),
       )
     } finally {
+      if (liveAbortRef.current === controller) liveAbortRef.current = null
       setLiveJoining(false)
     }
+  }
+
+  // #5: Stop waiting on this page so the other options work. The server join may finish
+  // in the background, in which case the coach card shows up via the live poll below.
+  function cancelLiveJoin() {
+    liveAbortRef.current?.abort()
+    setLiveJoining(false)
+    setLiveCancelled(true)
+    setCallHint(
+      'Stopped waiting. If the server finishes joining, the live card will appear below. You can use Chat with AI or Practice with microphone now.',
+    )
   }
 
   async function startSession(mode: JoinMode) {
@@ -206,17 +267,34 @@ export default function JoinMeetingPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [meeting, searchParams])
 
+  // #8: Poll meeting + transcript while live (or after a cancel, so a late join appears).
+  // We keep polling for 90s after a user cancel, not forever.
+  const isOneToOne = Boolean(meeting && (meeting.joinState === 'OneToOneCall' || meeting.twoWayPeerCall))
   useEffect(() => {
     if (!meeting || meeting.status === 'Completed') return
-    if (!liveWaiting && !isInMeetingCoachJoin(meeting)) return
+    const shouldPollLive = liveWaiting || isInMeetingCoachJoin(meeting) || isOneToOne
+    const shouldPollAfterCancel = liveCancelled
+    if (!shouldPollLive && !shouldPollAfterCancel) return
     let active = true
-    const timer = window.setInterval(async () => {
+    const meetingIdForPoll = meeting.id
+    const cancelledAt = liveCancelled ? Date.now() : 0
+    async function poll() {
+      if (liveCancelled && Date.now() - cancelledAt > 90_000) return
       try {
-        const data = await getMeeting(meeting.id)
+        const data = await getMeeting(meetingIdForPoll)
         if (!active) return
         setMeeting(data)
+        if (data.sessionId) {
+          try {
+            const session = await getSession(data.sessionId)
+            if (active) setLiveMessages(session.messages ?? [])
+          } catch {
+            // Transcript is a hint only; the live call may still be fine.
+          }
+        }
         if (data.status === 'Completed' && data.sessionId && data.hasFeedback) {
           setLiveWaiting(false)
+          setLiveCancelled(false)
           navigate(feedbackPath(data.sessionId, inTeams))
         } else if (data.status === 'Completed') {
           setLiveWaiting(false)
@@ -227,12 +305,14 @@ export default function JoinMeetingPage() {
       } catch {
         // Keep waiting until complete/feedback finishes after hang-up.
       }
-    }, 3000)
+    }
+    void poll()
+    const timer = window.setInterval(() => void poll(), 3000)
     return () => {
       active = false
       window.clearInterval(timer)
     }
-  }, [meeting, liveWaiting, inTeams, navigate])
+  }, [meeting, liveWaiting, liveCancelled, isOneToOne, inTeams, navigate])
 
   async function endLiveAndGetFeedback() {
     if (!meeting || ending) return
@@ -269,8 +349,10 @@ export default function JoinMeetingPage() {
   const completed = meeting.status === 'Completed' || meetingCanViewFeedback(meeting)
   // The coach is already in the Teams meeting, so show a status card instead of join options.
   const coachInMeeting = liveWaiting || isInMeetingCoachJoin(meeting)
+  const isOneToOneCard = !completed && (meeting.joinState === 'OneToOneCall' || meeting.twoWayPeerCall === true)
   const nativeTeamsUrl = resolveNativeTeamsJoinUrl(meeting)
   const busy = liveJoining || ringing || joining !== null
+  const liveConversation = deriveLiveConversationState(liveMessages)
 
   return (
     <Stack spacing={3}>
@@ -339,26 +421,41 @@ export default function JoinMeetingPage() {
             </Button>
           ) : null}
         </Paper>
-      ) : coachInMeeting ? (
+      ) : coachInMeeting || isOneToOneCard ? (
         <Paper sx={{ p: 3, border: '1px solid', borderColor: 'success.main' }}>
           <Stack spacing={2} alignItems="flex-start">
             <Stack direction="row" spacing={1} alignItems="center">
-              <Chip size="small" color="success" label="In meeting" />
-              <Typography variant="h6">WAI Coach is in the meeting</Typography>
+              <Chip
+                size="small"
+                color="success"
+                label={isOneToOneCard ? 'One-to-one call' : 'In meeting'}
+              />
+              <Typography variant="h6">
+                {isOneToOneCard ? 'WAI Coach is calling you' : 'WAI Coach is in the meeting'}
+              </Typography>
             </Stack>
             <Typography color="text.secondary">{joinLiveStatusMessage(meeting)}</Typography>
+            <LiveStateBox
+              label={liveConversation.label}
+              detail={liveConversation.detail}
+              turns={liveConversation.turns}
+              lastHeard={liveConversation.lastHeard}
+              lastReply={liveConversation.lastReply}
+              hasTranscript={liveMessages.length > 0}
+            />
             <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
               <Button variant="contained" disabled={ending} onClick={() => void endLiveAndGetFeedback()}>
                 {ending ? 'Ending…' : 'End & get feedback'}
               </Button>
               {nativeTeamsUrl ? (
                 <Button variant="outlined" onClick={() => openTeamsMeetingWindow(meeting)}>
-                  Rejoin Teams meeting
+                  {isOneToOneCard ? 'Open Teams meeting' : 'Rejoin Teams meeting'}
                 </Button>
               ) : null}
             </Stack>
             <Typography variant="caption" color="text.secondary">
               Leave the Teams meeting when you are done. Feedback is generated automatically.
+              Say “goodbye” or click End & get feedback.
             </Typography>
           </Stack>
         </Paper>
@@ -374,7 +471,13 @@ export default function JoinMeetingPage() {
             onClick={() => void startLiveMeeting()}
           />
 
-          {liveJoining ? <LiveJoinProgress elapsedSeconds={liveElapsed} /> : null}
+          {liveJoining ? (
+            <LiveJoinProgress
+              elapsedSeconds={liveElapsed}
+              status={joinStatus}
+              onCancel={cancelLiveJoin}
+            />
+          ) : null}
           {callHint && !liveJoining ? <Alert severity="info">{callHint}</Alert> : null}
 
           <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
@@ -418,31 +521,121 @@ export default function JoinMeetingPage() {
   )
 }
 
-function LiveJoinProgress({ elapsedSeconds }: { elapsedSeconds: number }) {
-  const activeStep = liveJoinStepIndex(elapsedSeconds)
+function LiveJoinProgress({
+  elapsedSeconds,
+  status,
+  onCancel,
+}: {
+  elapsedSeconds: number
+  status: JoinStatus | null
+  onCancel: () => void
+}) {
+  const info = describeJoinStatus(status)
   return (
-    <Paper sx={{ p: 2 }} role="status">
-      <Stack spacing={1.5}>
-        <Stack direction="row" justifyContent="space-between" alignItems="center">
+    <Paper sx={{ p: 2 }} role="status" aria-live="polite">
+      <Stack spacing={2}>
+        <Stack direction="row" justifyContent="space-between" alignItems="center" useFlexGap flexWrap="wrap">
           <Typography variant="subtitle2">Connecting WAI Coach to the meeting</Typography>
           <Typography variant="caption" color="text.secondary">
             Elapsed {formatElapsed(elapsedSeconds)}
           </Typography>
         </Stack>
         <LinearProgress />
-        <Stepper activeStep={activeStep} orientation="vertical">
-          {LIVE_JOIN_STEPS.map((label) => (
-            <Step key={label}>
-              <StepLabel>{label}</StepLabel>
-            </Step>
+        <Box>
+          <Typography variant="subtitle1" fontWeight={600}>
+            {info.title}
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            {info.whatToDo}
+          </Typography>
+        </Box>
+        <Stack spacing={1.5}>
+          {info.steps.map((step) => (
+            <Stack key={step.label} direction="row" spacing={1} alignItems="center">
+              {step.state === 'done' ? (
+                <CheckCircle color="success" fontSize="small" />
+              ) : step.state === 'current' ? (
+                <CircularProgress size={18} color="inherit" />
+              ) : (
+                <RadioButtonUnchecked color="action" fontSize="small" />
+              )}
+              <Box>
+                <Typography variant="body2" fontWeight={step.state === 'current' ? 700 : 400}>
+                  {step.label}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {step.detail}
+                </Typography>
+              </Box>
+            </Stack>
           ))}
-        </Stepper>
-        <Typography variant="caption" color="text.secondary">
-          Progress is an estimate. This usually takes under a minute.
-        </Typography>
+        </Stack>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} useFlexGap flexWrap="wrap">
+          <Button variant="outlined" color="secondary" onClick={onCancel}>
+            Cancel connecting
+          </Button>
+          <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center' }}>
+            Cancelling stops waiting on this page so you can use Chat or microphone options. The server may still finish joining.
+          </Typography>
+        </Stack>
       </Stack>
     </Paper>
   )
+}
+
+function LiveStateBox({
+  label,
+  detail,
+  turns,
+  lastHeard,
+  lastReply,
+  hasTranscript,
+}: {
+  label: string
+  detail: string
+  turns: number
+  lastHeard?: string
+  lastReply?: string
+  hasTranscript: boolean
+}) {
+  const color: 'success' | 'warning' | 'info' = label.includes('thinking')
+    ? 'warning'
+    : label.includes('just spoke')
+      ? 'success'
+      : 'info'
+  return (
+    <Paper variant="outlined" sx={{ p: 2, width: '100%' }} aria-live="polite">
+      <Stack spacing={1}>
+        <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
+          <Chip size="small" color={color} label={label} />
+          <Chip size="small" variant="outlined" label={`Turns: ${turns}`} />
+        </Stack>
+        <Typography variant="body2" color="text.secondary">
+          {detail}
+        </Typography>
+        {lastHeard ? (
+          <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
+            <strong>Last heard:</strong> “{truncateText(lastHeard, 140)}”
+          </Typography>
+        ) : null}
+        {lastReply ? (
+          <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+            <strong>Coach replied:</strong> “{truncateText(lastReply, 140)}”
+          </Typography>
+        ) : null}
+        {!hasTranscript ? (
+          <Typography variant="caption" color="text.secondary">
+            Transcript updates every few seconds. If we have not heard you yet, check that you are unmuted in Teams.
+          </Typography>
+        ) : null}
+      </Stack>
+    </Paper>
+  )
+}
+
+function truncateText(value: string, max: number): string {
+  const trimmed = value.trim()
+  return trimmed.length <= max ? trimmed : `${trimmed.slice(0, max - 1)}…`
 }
 
 function ModeCard({

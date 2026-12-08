@@ -282,6 +282,54 @@ public class MeetingSchedulesControllerTests
         Assert.Equal(MeetingJoinState.Ended, dto.JoinState);
     }
 
+    [Fact]
+    public async Task JoinStatus_ScheduledMeeting_ReturnsNotJoinedStage()
+    {
+        using var db = CreateDb();
+        var (scenario, owner) = await SeedScenarioAndUserAsync(db);
+        var meeting = await SeedMeetingAsync(db, scenario, owner, status: "Scheduled");
+        var controller = CreateController(db, new FakeGraphCalendarService());
+        controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
+
+        var result = await controller.GetJoinStatus(meeting.Id, CancellationToken.None);
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var dto = Assert.IsType<JoinStatusDto>(ok.Value);
+        Assert.Equal(MeetingJoinState.StageNotJoined, dto.Stage);
+        Assert.False(dto.JoinInProgress);
+        Assert.Equal(MeetingJoinState.NotJoined, dto.Meeting.JoinState);
+    }
+
+    [Fact]
+    public async Task JoinStatus_WhileJoinRunning_ReportsJoinInProgress()
+    {
+        using var db = CreateDb();
+        var (scenario, owner) = await SeedScenarioAndUserAsync(db);
+        var meeting = await SeedMeetingAsync(db, scenario, owner, status: "Scheduled");
+        var gate = new MeetingJoinGate();
+        using var inFlight = gate.TryEnter(meeting.Id);
+        var controller = CreateController(db, new FakeGraphCalendarService(), gate);
+        controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
+
+        var result = await controller.GetJoinStatus(meeting.Id, CancellationToken.None);
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var dto = Assert.IsType<JoinStatusDto>(ok.Value);
+        Assert.True(dto.JoinInProgress);
+    }
+
+    [Fact]
+    public async Task JoinStatus_MissingMeeting_ReturnsNotFound()
+    {
+        using var db = CreateDb();
+        var controller = CreateController(db, new FakeGraphCalendarService());
+        controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
+
+        var result = await controller.GetJoinStatus(Guid.NewGuid(), CancellationToken.None);
+
+        Assert.IsType<NotFoundObjectResult>(result.Result);
+    }
+
     private static WaiCoachDbContext CreateDb()
     {
         var options = new DbContextOptionsBuilder<WaiCoachDbContext>()

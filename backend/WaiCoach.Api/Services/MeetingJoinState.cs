@@ -13,6 +13,16 @@ public static class MeetingJoinState
     public const string OneToOneCall = "OneToOneCall";
     public const string Ended = "Ended";
 
+    // Real stages for GET /api/meetings/{id}/join-status.
+    public const string StageNotJoined = "not-joined";
+    public const string StageStartingCoachSession = "starting-coach-session";
+    public const string StageConnectingLiveAudio = "connecting-live-audio";
+    public const string StageStartingOneToOneCall = "starting-one-to-one-call";
+    public const string StageLiveAudioAttached = "live-audio-attached";
+    public const string StageInMeeting = "in-meeting";
+    public const string StageOneToOneCall = "one-to-one-call";
+    public const string StageEnded = "ended";
+
     public static string Resolve(string? status, string? acsCallConnectionId, bool twoWayPeerCall)
     {
         if (string.Equals(status, "Completed", StringComparison.OrdinalIgnoreCase))

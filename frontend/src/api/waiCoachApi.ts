@@ -4,6 +4,7 @@ import type {
   CurrentUser,
   DashboardStats,
   Feedback,
+  JoinStatus,
   MeetingSchedule,
   Scenario,
   SendMessageResponse,
@@ -61,8 +62,18 @@ export async function callMeetingLearner(id: string): Promise<MeetingSchedule> {
   return data
 }
 
-export async function joinMeetingLive(id: string): Promise<MeetingSchedule> {
-  const { data } = await apiClient.post<MeetingSchedule>(`/api/meetings/${id}/join-live`)
+export async function joinMeetingLive(
+  id: string,
+  signal?: AbortSignal,
+): Promise<MeetingSchedule> {
+  const { data } = await apiClient.post<MeetingSchedule>(`/api/meetings/${id}/join-live`, null, {
+    signal,
+  })
+  return data
+}
+
+export async function getJoinStatus(id: string): Promise<JoinStatus> {
+  const { data } = await apiClient.get<JoinStatus>(`/api/meetings/${id}/join-status`)
   return data
 }
 

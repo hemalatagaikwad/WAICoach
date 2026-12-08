@@ -90,8 +90,28 @@ export interface MeetingSchedule {
   onlineMeetingId?: string | null
   acsCallConnectionId?: string | null
   twoWayPeerCall?: boolean
+  /** NotJoined | SessionStarted | InMeeting | LiveAudio | OneToOneCall | Ended */
+  joinState?: string
   hasTeamsMeeting?: boolean
   createdAt: string
+}
+
+export interface LiveWorkerStatus {
+  attached: boolean
+  established: boolean
+  joining: boolean
+  meetingId?: string | null
+  lastMeetingId?: string | null
+  lastCallState?: string | null
+}
+
+export interface JoinStatus {
+  meeting: MeetingSchedule
+  /** not-joined | starting-coach-session | connecting-live-audio | starting-one-to-one-call | live-audio-attached | in-meeting | one-to-one-call | ended */
+  stage: string
+  joinInProgress: boolean
+  liveConfigured?: boolean | null
+  liveWorker?: LiveWorkerStatus | null
 }
 
 export interface CurrentUser {

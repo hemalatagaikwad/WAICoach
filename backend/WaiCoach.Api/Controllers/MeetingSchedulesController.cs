@@ -313,6 +313,98 @@ public class MeetingSchedulesController : ControllerBase
     }
 
     /// <summary>
+    /// Real join-live status. Poll this while joining instead of guessing progress from elapsed time.
+    /// </summary>
+    [HttpGet("{id:guid}/join-status")]
+    public async Task<ActionResult<JoinStatusDto>> GetJoinStatus(Guid id, CancellationToken cancellationToken)
+    {
+        var meeting = await LoadMeetingAsync(id, cancellationToken);
+        if (meeting is null)
+        {
+            return NotFound(new { message = "Meeting not found." });
+        }
+
+        var dtoMeeting = ToDto(meeting);
+        var joinInProgress = _joinGate.IsJoining(id);
+
+        LiveMediaSnapshot? snapshot = null;
+        bool? liveConfigured = null;
+        try
+        {
+            snapshot = await _liveWorker.GetSnapshotAsync(cancellationToken);
+            liveConfigured = await _liveWorker.IsLiveMediaConfiguredAsync(cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Join status could not read live media worker for meeting {MeetingId}", id);
+        }
+
+        var isThisMeeting = snapshot is not null
+            && (snapshot.MeetingId == id || snapshot.LastMeetingId == id);
+        var liveAttached = snapshot?.Attached == true
+            && snapshot.Established
+            && isThisMeeting;
+        var workerJoining = snapshot?.Joining == true && isThisMeeting;
+
+        string stage;
+        if (string.Equals(dtoMeeting.Status, "Completed", StringComparison.OrdinalIgnoreCase))
+        {
+            stage = MeetingJoinState.StageEnded;
+        }
+        else if (dtoMeeting.TwoWayPeerCall)
+        {
+            stage = MeetingJoinState.StageOneToOneCall;
+        }
+        else if (liveAttached)
+        {
+            stage = MeetingJoinState.StageLiveAudioAttached;
+        }
+        else if (joinInProgress)
+        {
+            // Only the server knows whether it will use live audio or the 1:1 fallback.
+            stage = liveConfigured == false
+                ? MeetingJoinState.StageStartingOneToOneCall
+                : MeetingJoinState.StageConnectingLiveAudio;
+        }
+        else if (workerJoining)
+        {
+            stage = MeetingJoinState.StageConnectingLiveAudio;
+        }
+        else if (!string.IsNullOrWhiteSpace(dtoMeeting.AcsCallConnectionId))
+        {
+            stage = MeetingJoinState.StageInMeeting;
+        }
+        else if (dtoMeeting.SessionId is not null
+            || string.Equals(dtoMeeting.Status, "InProgress", StringComparison.OrdinalIgnoreCase))
+        {
+            stage = MeetingJoinState.StageStartingCoachSession;
+        }
+        else
+        {
+            stage = MeetingJoinState.StageNotJoined;
+        }
+
+        return Ok(new JoinStatusDto
+        {
+            Meeting = dtoMeeting,
+            Stage = stage,
+            JoinInProgress = joinInProgress,
+            LiveConfigured = liveConfigured,
+            LiveWorker = snapshot is null
+                ? null
+                : new LiveWorkerStatusDto
+                {
+                    Attached = snapshot.Attached,
+                    Established = snapshot.Established,
+                    Joining = snapshot.Joining,
+                    MeetingId = snapshot.MeetingId,
+                    LastMeetingId = snapshot.LastMeetingId,
+                    LastCallState = snapshot.LastCallState,
+                },
+        });
+    }
+
+    /// <summary>
     /// Learner join: starts a coaching session (AI opening) if needed and returns session + Teams join URL.
     /// </summary>
     [HttpPost("{id:guid}/join")]
