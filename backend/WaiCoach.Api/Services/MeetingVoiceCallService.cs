@@ -1021,17 +1021,76 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
 
         if (Interlocked.Exchange(ref runtime.OpeningPlayed, 1) == 1)
         {
-            await StartGraphListenAsync(meetingId, callId, cancellationToken);
             return;
         }
 
         using var graphScope = _scopeFactory.CreateScope();
         var graph = graphScope.ServiceProvider.GetRequiredService<IGraphCalendarService>();
+        if (!_twoWayCalls.ContainsKey(callId))
+        {
+            var shouldPlay = await WaitForLearnerInGraphCallAsync(
+                graph,
+                meetingId,
+                callId,
+                cancellationToken);
+            if (!shouldPlay)
+            {
+                return;
+            }
+        }
+
         await graph.TryUnmuteCallAsync(callId, meetingId.ToString(), cancellationToken);
         var voice = meeting?.Scenario is null
             ? _speechOptions.VoiceName
             : _voiceResolver.Resolve(meeting.Scenario, meeting.Scenario.Persona);
         await PlayGraphPromptAsync(meetingId, callId, opening, cancellationToken, voice);
+    }
+
+    private async Task<bool> WaitForLearnerInGraphCallAsync(
+        IGraphCalendarService graph,
+        Guid meetingId,
+        string callId,
+        CancellationToken cancellationToken)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(90);
+        _logger.LogInformation(
+            "Waiting for a learner to join Teams meeting {MeetingId} before playing the introduction.",
+            meetingId);
+
+        while (DateTime.UtcNow < deadline)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!_runtimes.ContainsKey(meetingId))
+            {
+                return false;
+            }
+
+            var hasLearner = await graph.HasHumanParticipantAsync(callId, cancellationToken);
+            if (hasLearner == true)
+            {
+                _logger.LogInformation(
+                    "Learner is in Teams meeting {MeetingId}. Pausing 3s before playing the introduction.",
+                    meetingId);
+                await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken);
+                return _runtimes.ContainsKey(meetingId);
+            }
+
+            if (hasLearner is null)
+            {
+                _logger.LogWarning(
+                    "Could not check roster for Teams meeting {MeetingId}; playing the introduction after a short pause.",
+                    meetingId);
+                await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken);
+                return _runtimes.ContainsKey(meetingId);
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
+        }
+
+        _logger.LogWarning(
+            "No learner was confirmed in Teams meeting {MeetingId} within 90 seconds. Playing the introduction anyway.",
+            meetingId);
+        return _runtimes.ContainsKey(meetingId);
     }
 
     private async Task PlayGraphPromptAsync(

@@ -530,6 +530,9 @@ internal sealed class FakeGraphCalendarService : IGraphCalendarService
     public Task TryUnmuteCallAsync(string callId, string clientContext, CancellationToken cancellationToken = default)
         => Task.CompletedTask;
 
+    public Task<bool?> HasHumanParticipantAsync(string callId, CancellationToken cancellationToken = default)
+        => Task.FromResult<bool?>(true);
+
     public Task StartCallRecordingAsync(string callId, string clientContext, CancellationToken cancellationToken = default, string? playMediaUri = null)
         => throw new NotImplementedException();
 

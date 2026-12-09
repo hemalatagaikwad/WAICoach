@@ -833,6 +833,67 @@ public class GraphCalendarService : IGraphCalendarService
         }
     }
 
+    public async Task<bool?> HasHumanParticipantAsync(
+        string callId,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var token = await RequireTokenAsync(cancellationToken);
+            using var request = new HttpRequestMessage(
+                HttpMethod.Get,
+                $"https://graph.microsoft.com/v1.0/communications/calls/{Uri.EscapeDataString(callId)}/participants");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var response = await _httpClient.SendAsync(request, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogDebug(
+                    "Could not list participants for Graph call {CallId}. Status={Status}",
+                    callId,
+                    (int)response.StatusCode);
+                return null;
+            }
+
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            return HasHumanParticipantInJson(body);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogDebug(ex, "Participant check failed for Graph call {CallId}.", callId);
+            return null;
+        }
+    }
+
+    internal static bool HasHumanParticipantInJson(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return false;
+        }
+
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("value", out var participants)
+            || participants.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
+
+        foreach (var participant in participants.EnumerateArray())
+        {
+            if (participant.TryGetProperty("info", out var info)
+                && info.ValueKind == JsonValueKind.Object
+                && info.TryGetProperty("identity", out var identity)
+                && identity.ValueKind == JsonValueKind.Object
+                && identity.TryGetProperty("user", out var user)
+                && user.ValueKind == JsonValueKind.Object)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public async Task StartCallRecordingAsync(
         string callId,
         string clientContext,

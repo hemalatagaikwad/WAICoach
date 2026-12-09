@@ -67,6 +67,10 @@ public interface IGraphCalendarService
         string clientContext,
         CancellationToken cancellationToken = default);
 
+    Task<bool?> HasHumanParticipantAsync(
+        string callId,
+        CancellationToken cancellationToken = default);
+
     Task StartCallRecordingAsync(
         string callId,
         string clientContext,
