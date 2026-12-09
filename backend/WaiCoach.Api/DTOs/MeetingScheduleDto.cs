@@ -5,6 +5,8 @@ public class MeetingScheduleDto
     public Guid Id { get; set; }
     public string Title { get; set; } = string.Empty;
     public DateTime ScheduledAt { get; set; }
+    /// <summary>ScheduledAt plus the scenario duration (or the calendar default). The live worker asks to continue after this time.</summary>
+    public DateTime ScheduledEndAt { get; set; }
     public Guid ScenarioId { get; set; }
     public string ScenarioName { get; set; } = string.Empty;
     /// <summary>RolePlay or Interview. The live worker uses this only to wait longer during interviews.</summary>

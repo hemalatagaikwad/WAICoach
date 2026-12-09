@@ -97,6 +97,7 @@ public sealed class LiveAudioPipeline
             _options.BargeInSustainedSpeechMilliseconds,
             _options.BargeInMaximumSilentGapMilliseconds);
         CancellationTokenSource? ttsCts = null;
+        var checkIn = CreateMeetingCheckIn();
 
         void OnPcm(byte[] pcm)
         {
@@ -182,6 +183,7 @@ public sealed class LiveAudioPipeline
         transport.Disconnected += OnDisconnected;
 
         var openingTask = Task.CompletedTask;
+        var checkInTask = Task.CompletedTask;
         try
         {
             _logger.LogInformation("STT started for the live Teams audio socket.");
@@ -191,6 +193,10 @@ public sealed class LiveAudioPipeline
             var conversationTask = ProcessTranscriptsAsync(transcripts.Reader, outgoing.Writer, transport, turnGate, ct);
             var outgoingTask = PumpOutgoingAsync(outgoing.Reader, transport, ct);
             openingTask = SpeakOpeningAsync(outgoing.Writer, transport, turnGate, ct);
+            if (checkIn is not null)
+            {
+                checkInTask = RunCheckInLoopAsync(checkIn, outgoing.Writer, transport, turnGate, ct);
+            }
 
             _logger.LogInformation(
                 "Live audio pipeline is running. The coach stops if the learner talks over it.");
@@ -241,6 +247,15 @@ public sealed class LiveAudioPipeline
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "Opening line task ended after the pipeline stopped.");
+            }
+
+            try
+            {
+                await checkInTask.ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Scheduled check-in task ended after the pipeline stopped.");
             }
 
             try
@@ -320,7 +335,15 @@ public sealed class LiveAudioPipeline
                     await gate.WaitAsync(token).ConfigureAwait(false);
                     try
                     {
-                        await HandleTurnAsync(transcript, writer, audio, token).ConfigureAwait(false);
+                        if (checkIn is { } pendingCheckIn && pendingCheckIn.IsAwaitingAnswer)
+                        {
+                            await HandleCheckInAnswerAsync(pendingCheckIn, transcript, writer, audio, token)
+                                .ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await HandleTurnAsync(transcript, writer, audio, token).ConfigureAwait(false);
+                        }
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested)
                     {
@@ -531,6 +554,128 @@ public sealed class LiveAudioPipeline
             }
         }
 
+        async Task HandleCheckInAnswerAsync(
+            MeetingCheckIn checkInState,
+            string transcript,
+            ChannelWriter<PlaybackFrame> writer,
+            ITeamsAudioTransport audio,
+            CancellationToken token)
+        {
+            switch (checkInState.Answer(transcript, DateTime.UtcNow))
+            {
+                case CheckInAnswer.Continue:
+                    _logger.LogInformation(
+                        "Learner chose to continue after the scheduled end (extension {Count} of {Max}).",
+                        checkInState.ExtensionsGranted,
+                        _options.MeetingCheckInMaxExtensions);
+                    await SpeakTextAsync(CheckInPrompts.Extended(CheckInExtensionMinutes), writer, audio, token)
+                        .ConfigureAwait(false);
+                    return;
+
+                case CheckInAnswer.Unclear:
+                    _logger.LogInformation("Check-in answer was not a clear yes or no; asking once more.");
+                    await AskCheckInAsync(checkInState, writer, audio, token, repeat: true).ConfigureAwait(false);
+                    return;
+
+                default:
+                    _logger.LogInformation("Learner chose to end after the scheduled time; ending the live call.");
+                    await SpeakAndEndAsync(CheckInPrompts.Goodbye, writer, audio, token).ConfigureAwait(false);
+                    return;
+            }
+        }
+
+        async Task AskCheckInAsync(
+            MeetingCheckIn checkInState,
+            ChannelWriter<PlaybackFrame> writer,
+            ITeamsAudioTransport audio,
+            CancellationToken token,
+            bool repeat)
+        {
+            var prompt = repeat
+                ? CheckInPrompts.AskAgain(CheckInExtensionMinutes)
+                : CheckInPrompts.Ask(CheckInExtensionMinutes);
+            if (!repeat)
+            {
+                _logger.LogInformation("Scheduled meeting time has passed; asking the learner whether to continue.");
+            }
+
+            await SpeakTextAsync(prompt, writer, audio, token).ConfigureAwait(false);
+            // The answer window starts once the question has been spoken, and before the turn lock is released.
+            checkInState.MarkAsked(DateTime.UtcNow);
+        }
+
+        async Task SpeakAndEndAsync(
+            string text,
+            ChannelWriter<PlaybackFrame> writer,
+            ITeamsAudioTransport audio,
+            CancellationToken token)
+        {
+            var frames = await SpeakTextAsync(text, writer, audio, token).ConfigureAwait(false);
+
+            // Give the queued closing line time to reach Teams before the call is hung up.
+            var frameMs = Math.Max(10, _options.FrameDurationMilliseconds);
+            await Task.Delay(TimeSpan.FromMilliseconds(frames * frameMs + 1000), token).ConfigureAwait(false);
+            await EndCallAsync().ConfigureAwait(false);
+        }
+
+        async Task RunCheckInLoopAsync(
+            MeetingCheckIn checkInState,
+            ChannelWriter<PlaybackFrame> writer,
+            ITeamsAudioTransport audio,
+            SemaphoreSlim gate,
+            CancellationToken token)
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            try
+            {
+                while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+                {
+                    if (checkInState.Tick(DateTime.UtcNow) == CheckInAction.None)
+                    {
+                        continue;
+                    }
+
+                    // Take the same turn lock as learner replies, so the question never talks over the coach.
+                    await gate.WaitAsync(token).ConfigureAwait(false);
+                    try
+                    {
+                        if (Volatile.Read(ref callEnded) == 1)
+                        {
+                            return;
+                        }
+
+                        // Check again under the lock, because a learner turn may have just finished.
+                        switch (checkInState.Tick(DateTime.UtcNow))
+                        {
+                            case CheckInAction.AskToContinue:
+                                await AskCheckInAsync(checkInState, writer, audio, token, repeat: false)
+                                    .ConfigureAwait(false);
+                                break;
+
+                            case CheckInAction.EndForTimeLimit:
+                                _logger.LogInformation("All check-in extensions were used; ending the live call.");
+                                await SpeakAndEndAsync(CheckInPrompts.TimeLimit, writer, audio, token)
+                                    .ConfigureAwait(false);
+                                return;
+
+                            case CheckInAction.EndNoAnswer:
+                                _logger.LogInformation("No answer to the check-in question; ending the live call.");
+                                await SpeakAndEndAsync(CheckInPrompts.NoAnswer, writer, audio, token)
+                                    .ConfigureAwait(false);
+                                return;
+                        }
+                    }
+                    finally
+                    {
+                        gate.Release();
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+            }
+        }
+
         async Task SpeakOpeningAsync(
             ChannelWriter<PlaybackFrame> writer,
             ITeamsAudioTransport audio,
@@ -578,7 +723,7 @@ public sealed class LiveAudioPipeline
             }
         }
 
-        async Task SpeakTextAsync(
+        async Task<int> SpeakTextAsync(
             string text,
             ChannelWriter<PlaybackFrame> writer,
             ITeamsAudioTransport audio,
@@ -595,6 +740,7 @@ public sealed class LiveAudioPipeline
 
             var assembler = new PcmFrameAssembler(FrameBytes());
             var generation = Volatile.Read(ref playbackGeneration);
+            var queuedFrames = 0;
             using var turnTts = CancellationTokenSource.CreateLinkedTokenSource(token);
             turnTts.CancelAfter(TimeSpan.FromSeconds(TtsTimeoutSeconds));
             ttsCts = turnTts;
@@ -617,6 +763,7 @@ public sealed class LiveAudioPipeline
                         foreach (var frame in assembler.Push(chunk))
                         {
                             var item = new PlaybackFrame(generation, frame);
+                            queuedFrames++;
                             if (!writer.TryWrite(item))
                             {
                                 writer.WriteAsync(item, token).AsTask().GetAwaiter().GetResult();
@@ -631,6 +778,7 @@ public sealed class LiveAudioPipeline
                     var tail = assembler.Flush(padWithSilence: true);
                     if (tail is { Length: > 0 })
                     {
+                        queuedFrames++;
                         await writer.WriteAsync(new PlaybackFrame(generation, tail), token).ConfigureAwait(false);
                     }
 
@@ -665,6 +813,8 @@ public sealed class LiveAudioPipeline
                     audio.IsPlaying = false;
                 }
             }
+
+            return queuedFrames;
         }
 
         void TryBargeIn(byte[] pcm, ITeamsAudioTransport audio)
@@ -787,6 +937,32 @@ public sealed class LiveAudioPipeline
         var frameMs = Math.Max(10, _options.FrameDurationMilliseconds);
         return 16000 * 2 * frameMs / 1000;
     }
+
+    private int CheckInExtensionMinutes => Math.Clamp(_options.MeetingCheckInExtensionMinutes, 1, 30);
+
+    /// <summary>
+    /// Role-play meetings only, and only when the API gave a scheduled end time.
+    /// Interviews and older callers without an end time keep the existing behaviour.
+    /// </summary>
+    private MeetingCheckIn? CreateMeetingCheckIn()
+    {
+        if (!_options.MeetingCheckInEnabled
+            || _conversation.IsInterview
+            || _conversation.ScheduledEndUtc is not { } scheduledEnd)
+        {
+            return null;
+        }
+
+        _logger.LogInformation(
+            "Meeting check-in armed. The coach will ask to continue at {ScheduledEndUtc:O} UTC.",
+            scheduledEnd);
+        return new MeetingCheckIn(
+            scheduledEnd,
+            TimeSpan.FromMinutes(CheckInExtensionMinutes),
+            Math.Clamp(_options.MeetingCheckInMaxExtensions, 0, 12),
+            TimeSpan.FromSeconds(Math.Clamp(_options.MeetingCheckInAnswerTimeoutSeconds, 15, 120)));
+    }
+
 
     private static bool IsValidPcm(byte[]? pcm)
         => pcm is { Length: > 0 } && pcm.Length % 2 == 0;

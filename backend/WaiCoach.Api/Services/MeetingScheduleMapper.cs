@@ -6,6 +6,18 @@ namespace WaiCoach.Api.Services;
 
 public static class MeetingScheduleMapper
 {
+    /// <summary>
+    /// Scheduled start plus the scenario duration, or the calendar default when the scenario has none.
+    /// Same rule as the Teams calendar event end.
+    /// </summary>
+    public static DateTime ScheduledEndUtc(MeetingSchedule schedule, int defaultDurationMinutes)
+    {
+        var minutes = schedule.Scenario?.DurationMinutes is > 0
+            ? schedule.Scenario.DurationMinutes.Value
+            : defaultDurationMinutes;
+        return DateTime.SpecifyKind(schedule.ScheduledAt, DateTimeKind.Utc).AddMinutes(minutes);
+    }
+
     public static MeetingScheduleDto ToDto(MeetingSchedule schedule, AppOptions appOptions)
     {
         var sessionCompleted = schedule.PracticeSession is not null

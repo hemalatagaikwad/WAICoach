@@ -9,6 +9,7 @@ using WaiCoach.Api.Data;
 using WaiCoach.Api.DTOs;
 using WaiCoach.Api.Entities;
 using WaiCoach.Api.Options;
+using WaiCoach.TeamsLiveMediaWorker.Services;
 
 namespace WaiCoach.Api.Services;
 
@@ -278,6 +279,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         // knows this call may listen.
         var runtime = _runtimes.GetOrAdd(meeting.Id, _ => new CallRuntime());
         Interlocked.Exchange(ref runtime.TwoWayAudio, 1);
+        runtime.CheckIn ??= CreateMeetingCheckIn(meeting);
 
         var callback = $"{TrimBase(callbackBase)}/api/graph-calls/callback?meetingId={meeting.Id}";
 
@@ -1239,6 +1241,16 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             return;
         }
 
+        // Idle point: the coach has just finished listening to silence, so it is safe to speak here.
+        if (await TryRunMeetingCheckInAtIdleAsync(
+                meetingId,
+                callId,
+                _runtimes.GetOrAdd(meetingId, _ => new CallRuntime()),
+                cancellationToken))
+        {
+            return;
+        }
+
         var runtime = _runtimes.GetOrAdd(meetingId, _ => new CallRuntime());
         if (Interlocked.Exchange(ref runtime.Listening, 1) == 1)
         {
@@ -1396,6 +1408,12 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
 
             if (meeting?.PracticeSession is null)
             {
+                return;
+            }
+
+            if (runtime.CheckIn is { IsAwaitingAnswer: true } pendingCheckIn)
+            {
+                await HandleMeetingCheckInAnswerAsync(meeting, callId, pendingCheckIn, text, cancellationToken);
                 return;
             }
 
@@ -1642,6 +1660,145 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         return Guid.TryParse(correlationId, out var fromCorrelation) ? fromCorrelation : null;
     }
 
+    private int CheckInExtensionMinutes => Math.Clamp(_graphOptions.MeetingCheckInExtensionMinutes, 1, 30);
+
+    /// <summary>
+    /// Role-play 1:1 calls only. Interviews and disabled settings get no check-in.
+    /// </summary>
+    private MeetingCheckIn? CreateMeetingCheckIn(MeetingSchedule meeting)
+    {
+        if (!_graphOptions.MeetingCheckInEnabled
+            || ScenarioPracticeTypes.IsInterview(meeting.Scenario?.PracticeType))
+        {
+            return null;
+        }
+
+        return new MeetingCheckIn(
+            MeetingScheduleMapper.ScheduledEndUtc(meeting, _graphOptions.DefaultMeetingDurationMinutes),
+            TimeSpan.FromMinutes(CheckInExtensionMinutes),
+            Math.Clamp(_graphOptions.MeetingCheckInMaxExtensions, 0, 12),
+            TimeSpan.FromSeconds(Math.Clamp(_graphOptions.MeetingCheckInAnswerTimeoutSeconds, 15, 120)));
+    }
+
+    /// <summary>
+    /// Runs when the coach is about to listen again. Asks the question, or ends the call, when due.
+    /// Returns true when it used this turn, so the caller should not start listening.
+    /// </summary>
+    private async Task<bool> TryRunMeetingCheckInAtIdleAsync(
+        Guid meetingId,
+        string callId,
+        CallRuntime runtime,
+        CancellationToken cancellationToken)
+    {
+        var checkIn = runtime.CheckIn;
+        if (checkIn is null
+            || Volatile.Read(ref runtime.Busy) == 1
+            || Volatile.Read(ref runtime.Listening) == 1)
+        {
+            return false;
+        }
+
+        var action = checkIn.Tick(DateTime.UtcNow);
+        if (action == CheckInAction.None)
+        {
+            return false;
+        }
+
+        // Same turn lock as learner replies, so the question never overlaps the coach's own reply.
+        if (Interlocked.Exchange(ref runtime.Busy, 1) == 1)
+        {
+            return false;
+        }
+
+        try
+        {
+            var voice = await ResolveMeetingVoiceAsync(meetingId, cancellationToken);
+            switch (action)
+            {
+                case CheckInAction.AskToContinue:
+                    _logger.LogInformation(
+                        "Scheduled time has passed on the 1:1 call for meeting {MeetingId}; asking whether to continue.",
+                        meetingId);
+                    checkIn.MarkAsked(DateTime.UtcNow);
+                    await PlayGraphPromptAsync(
+                        meetingId,
+                        callId,
+                        CheckInPrompts.Ask(CheckInExtensionMinutes),
+                        cancellationToken,
+                        voice);
+                    return true;
+
+                case CheckInAction.EndForTimeLimit:
+                    _logger.LogInformation("Check-in extensions used up for meeting {MeetingId}; ending the call.", meetingId);
+                    await EndMeetingCheckInCallAsync(meetingId, callId, CheckInPrompts.TimeLimit, voice, cancellationToken);
+                    return true;
+
+                default:
+                    _logger.LogInformation("No answer to the check-in for meeting {MeetingId}; ending the call.", meetingId);
+                    await EndMeetingCheckInCallAsync(meetingId, callId, CheckInPrompts.NoAnswer, voice, cancellationToken);
+                    return true;
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref runtime.Busy, 0);
+        }
+    }
+
+    /// <summary>Handles the learner's reply while a question is pending. The caller holds the turn lock.</summary>
+    private async Task HandleMeetingCheckInAnswerAsync(
+        MeetingSchedule meeting,
+        string callId,
+        MeetingCheckIn checkIn,
+        string text,
+        CancellationToken cancellationToken)
+    {
+        var voice = meeting.Scenario is null
+            ? _speechOptions.VoiceName
+            : _voiceResolver.Resolve(meeting.Scenario, meeting.Scenario.Persona);
+
+        switch (checkIn.Answer(text, DateTime.UtcNow))
+        {
+            case CheckInAnswer.Continue:
+                _logger.LogInformation(
+                    "Learner chose to continue after the scheduled end for meeting {MeetingId} (extension {Count}).",
+                    meeting.Id,
+                    checkIn.ExtensionsGranted);
+                await PlayGraphPromptAsync(meeting.Id, callId, CheckInPrompts.Extended(CheckInExtensionMinutes), cancellationToken, voice);
+                return;
+
+            case CheckInAnswer.Unclear:
+                checkIn.MarkAsked(DateTime.UtcNow);
+                await PlayGraphPromptAsync(meeting.Id, callId, CheckInPrompts.AskAgain(CheckInExtensionMinutes), cancellationToken, voice);
+                return;
+
+            default:
+                _logger.LogInformation("Learner chose to end after the scheduled time for meeting {MeetingId}.", meeting.Id);
+                await EndMeetingCheckInCallAsync(meeting.Id, callId, CheckInPrompts.Goodbye, voice, cancellationToken);
+                return;
+        }
+    }
+
+    /// <summary>
+    /// Speaks a closing line, waits for Graph to finish playing it, then hangs up. Completion and
+    /// feedback run when Graph reports the call terminated, the same as a normal goodbye.
+    /// </summary>
+    private async Task EndMeetingCheckInCallAsync(
+        Guid meetingId,
+        string callId,
+        string text,
+        string voice,
+        CancellationToken cancellationToken)
+    {
+        await PlayGraphPromptAsync(meetingId, callId, text, cancellationToken, voice);
+
+        // Graph plays the prompt asynchronously. Estimate its length (about 12 characters per second) so
+        // the hang-up does not cut off the closing line.
+        var playSeconds = Math.Max(2, text.Length / 12.0) + 1;
+        await Task.Delay(TimeSpan.FromSeconds(playSeconds), cancellationToken);
+        await HangUpMeetingCallAsync(callId, cancellationToken);
+    }
+
     private void ScheduleListenWatchdog(Guid meetingId, string callId, int generation, int extraSeconds = 0)
     {
         var waitSeconds = Math.Clamp(_graphOptions.MaxTurnSeconds, 1, 60)
@@ -1738,5 +1895,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         public int TwoWayRingStarted;
         public int CombinedPlayListen;
         public int ListenGeneration;
+        /// <summary>Continue-after-scheduled-end state for this 1:1 call. Null when not applicable.</summary>
+        public MeetingCheckIn? CheckIn;
     }
 }

@@ -12,6 +12,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- One source for the "continue after the scheduled end?" rules, shared with the Teams live worker. -->
+    <Compile Include="..\WaiCoach.TeamsLiveMediaWorker\Services\MeetingCheckIn.cs" Link="Shared\MeetingCheckIn.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Azure.Communication.CallAutomation" Version="1.6.0" />
     <PackageReference Include="Azure.Search.Documents" Version="11.6.0" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="8.0.11" />

@@ -232,6 +232,101 @@ public sealed class LiveAudioPipelineTests
     }
 
     [Fact]
+    public async Task CheckIn_AfterScheduledEnd_AsksWhetherToContinue()
+    {
+        var speech = new FakeSpeechSession();
+        var tts = new FakeTts();
+        var transport = new FakeTeamsAudioTransport();
+        var conversation = new FakeConversation { ScheduledEndUtc = DateTime.UtcNow.AddSeconds(-1) };
+        var pipeline = CreatePipeline(speech, conversation, tts);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var running = pipeline.RunAsync(transport, cts.Token);
+
+        await WaitUntilAsync(() => tts.LastText?.Contains("Would you like to continue") == true, cts.Token);
+        Assert.Equal(0, conversation.Calls);
+
+        cts.Cancel();
+        await running;
+    }
+
+    [Fact]
+    public async Task CheckIn_LearnerSaysYes_ExtendsWithoutSendingToAi()
+    {
+        var speech = new FakeSpeechSession();
+        var tts = new FakeTts();
+        var transport = new FakeTeamsAudioTransport();
+        var conversation = new FakeConversation { ScheduledEndUtc = DateTime.UtcNow.AddSeconds(-1) };
+        var pipeline = CreatePipeline(speech, conversation, tts);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var running = pipeline.RunAsync(transport, cts.Token);
+
+        await WaitUntilAsync(() => speech.Started, cts.Token);
+        await WaitUntilAsync(() => tts.LastText?.Contains("Would you like to continue") == true, cts.Token);
+        speech.RaiseFinal("Yes, let's keep going.");
+        await WaitUntilAsync(() => tts.LastText?.StartsWith("Great, we will continue", StringComparison.Ordinal) == true, cts.Token);
+
+        Assert.Equal(0, conversation.Calls);
+
+        cts.Cancel();
+        await running;
+    }
+
+    [Fact]
+    public async Task CheckIn_LearnerSaysNo_SpeaksGoodbyeAndHangsUp()
+    {
+        var speech = new FakeSpeechSession();
+        var tts = new FakeTts();
+        var conversation = new FakeConversation { ScheduledEndUtc = DateTime.UtcNow.AddSeconds(-1) };
+        var transport = new FakeTeamsAudioTransport();
+        var hungUp = 0;
+        var pipeline = CreatePipeline(
+            speech,
+            conversation,
+            tts,
+            hangUp: () =>
+            {
+                Interlocked.Exchange(ref hungUp, 1);
+                transport.Detach();
+                return Task.CompletedTask;
+            });
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var running = pipeline.RunAsync(transport, cts.Token);
+
+        await WaitUntilAsync(() => speech.Started, cts.Token);
+        await WaitUntilAsync(() => tts.LastText?.Contains("Would you like to continue") == true, cts.Token);
+        speech.RaiseFinal("No, that's enough for today.");
+        await running.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(1, hungUp);
+        Assert.Equal(0, conversation.Calls);
+        Assert.Equal("Thank you for your time today. Goodbye.", tts.LastText);
+    }
+
+    [Fact]
+    public async Task CheckIn_NotArmedForInterviews()
+    {
+        var speech = new FakeSpeechSession();
+        var tts = new FakeTts();
+        var transport = new FakeTeamsAudioTransport();
+        var conversation = new FakeConversation
+        {
+            IsInterview = true,
+            ScheduledEndUtc = DateTime.UtcNow.AddSeconds(-1),
+        };
+        var pipeline = CreatePipeline(speech, conversation, tts);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var running = pipeline.RunAsync(transport, cts.Token);
+
+        await WaitUntilAsync(() => speech.Started, cts.Token);
+        await Task.Delay(1500, cts.Token);
+
+        Assert.DoesNotContain("Would you like to continue", tts.LastText ?? string.Empty);
+
+        cts.Cancel();
+        await running;
+    }
+
+    [Fact]
     public async Task QuietSocket_SendsSilenceUntilSpeechIsReady()
     {
         var speech = new FakeSpeechSession();
@@ -442,6 +537,7 @@ public sealed class LiveAudioPipelineTests
         public string Reply { get; set; } = "Hello from the customer.";
         public bool IsInterview { get; set; }
         public bool ReplyEndsInterview { get; set; }
+        public DateTime? ScheduledEndUtc { get; set; }
 
         public async Task<ConversationTurnResult?> ReplyToTranscriptAsync(
             string transcript,

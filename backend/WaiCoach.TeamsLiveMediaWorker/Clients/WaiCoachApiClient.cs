@@ -225,6 +225,7 @@ public sealed class WaiCoachApiClient
         public Guid Id { get; set; }
         public Guid? SessionId { get; set; }
         public string? PracticeType { get; set; }
+        public DateTime? ScheduledEndAt { get; set; }
         public string? JoinUrl { get; set; }
         public string? AcsCallConnectionId { get; set; }
     }

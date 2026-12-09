@@ -846,6 +846,7 @@ public class MeetingSchedulesController : ControllerBase
     private MeetingScheduleDto ToDto(MeetingSchedule meeting)
     {
         var dto = MeetingScheduleMapper.ToDto(meeting, _appOptions);
+        dto.ScheduledEndAt = MeetingScheduleMapper.ScheduledEndUtc(meeting, _graphOptions.DefaultMeetingDurationMinutes);
         dto.TwoWayPeerCall = _voiceCallService.IsTwoWayPeerCall(meeting.AcsCallConnectionId);
         dto.JoinState = MeetingJoinState.Resolve(dto.Status, meeting.AcsCallConnectionId, dto.TwoWayPeerCall);
         return dto;

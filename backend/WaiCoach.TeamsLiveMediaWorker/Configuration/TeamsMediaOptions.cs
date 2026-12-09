@@ -81,4 +81,18 @@ public class TeamsMediaOptions
 
     /// <summary>HTTP listen address for Join live notifications from the API.</summary>
     public string ListenUrl { get; set; } = "http://localhost:5290";
+
+    /// <summary>
+    /// After the scheduled end time, the coach asks in Teams whether to continue. Role-play meetings only.
+    /// </summary>
+    public bool MeetingCheckInEnabled { get; set; } = true;
+
+    /// <summary>Minutes added each time the learner says yes, and the wait before the next question.</summary>
+    public int MeetingCheckInExtensionMinutes { get; set; } = 5;
+
+    /// <summary>Maximum number of "yes" answers. After this many, the coach ends the session.</summary>
+    public int MeetingCheckInMaxExtensions { get; set; } = 3;
+
+    /// <summary>How long the coach waits for a yes or no before ending the session.</summary>
+    public int MeetingCheckInAnswerTimeoutSeconds { get; set; } = 45;
 }

@@ -18,6 +18,7 @@ public sealed class LiveConversationHost : ILiveConversation
     private Guid _sessionId;
     private Guid _boundMeetingId;
     private string? _customerVoiceName;
+    private DateTime? _scheduledEndUtc;
 
     public LiveConversationHost(
         WaiCoachApiClient api,
@@ -35,11 +36,14 @@ public sealed class LiveConversationHost : ILiveConversation
 
     public bool IsInterview { get; private set; }
 
+    public DateTime? ScheduledEndUtc => _scheduledEndUtc;
+
     public void BindToMeeting(Guid meetingId)
     {
         _boundMeetingId = meetingId;
         _sessionId = Guid.Empty;
         _customerVoiceName = null;
+        _scheduledEndUtc = null;
         IsInterview = false;
     }
 
@@ -50,6 +54,9 @@ public sealed class LiveConversationHost : ILiveConversation
         BindToMeeting(meetingId);
         var meeting = await _api.GetMeetingAsync(meetingId, cancellationToken);
         IsInterview = string.Equals(meeting?.PracticeType, "Interview", StringComparison.OrdinalIgnoreCase);
+        _scheduledEndUtc = meeting?.ScheduledEndAt is { } end
+            ? DateTime.SpecifyKind(end, DateTimeKind.Utc)
+            : null;
         if (meeting?.SessionId is Guid existing && existing != Guid.Empty)
         {
             _sessionId = existing;

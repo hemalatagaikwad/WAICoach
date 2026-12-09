@@ -19,6 +19,54 @@ public class MeetingSchedulesControllerTests
     private static DateTime Now => DateTime.UtcNow;
 
     [Fact]
+    public async Task Create_ReportsScheduledEndFromScenarioDuration()
+    {
+        using var db = CreateDb();
+        var (scenario, user) = await SeedScenarioAndUserAsync(db);
+        scenario.DurationMinutes = 30;
+        await db.SaveChangesAsync();
+        var controller = CreateController(db, new FakeGraphCalendarService());
+
+        var request = new ScheduleMeetingRequest
+        {
+            Title = "Kickoff coaching",
+            ScheduledAt = Now.AddHours(2),
+            ScenarioId = scenario.Id,
+            UserId = user.Id,
+        };
+
+        var result = await controller.Create(request, CancellationToken.None);
+
+        var created = Assert.IsType<CreatedAtActionResult>(result.Result);
+        var dto = Assert.IsType<MeetingScheduleDto>(created.Value);
+        Assert.Equal(dto.ScheduledAt.AddMinutes(30), dto.ScheduledEndAt);
+    }
+
+    [Fact]
+    public async Task Create_WithoutScenarioDuration_UsesCalendarDefault()
+    {
+        using var db = CreateDb();
+        var (scenario, user) = await SeedScenarioAndUserAsync(db);
+        scenario.DurationMinutes = null;
+        await db.SaveChangesAsync();
+        var controller = CreateController(db, new FakeGraphCalendarService());
+
+        var request = new ScheduleMeetingRequest
+        {
+            Title = "Kickoff coaching",
+            ScheduledAt = Now.AddHours(2),
+            ScenarioId = scenario.Id,
+            UserId = user.Id,
+        };
+
+        var result = await controller.Create(request, CancellationToken.None);
+
+        var created = Assert.IsType<CreatedAtActionResult>(result.Result);
+        var dto = Assert.IsType<MeetingScheduleDto>(created.Value);
+        Assert.Equal(dto.ScheduledAt.AddMinutes(15), dto.ScheduledEndAt);
+    }
+
+    [Fact]
     public async Task Create_WithAgenda_PersistsAgendaAndSendsItToCalendar()
     {
         using var db = CreateDb();

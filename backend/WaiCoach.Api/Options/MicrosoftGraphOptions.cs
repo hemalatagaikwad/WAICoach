@@ -40,6 +40,20 @@ public class MicrosoftGraphOptions
     /// </summary>
     public int DefaultMeetingDurationMinutes { get; set; } = 15;
 
+    /// <summary>
+    /// On a 1:1 learner call, the coach asks after the scheduled end whether to continue. Role-play only.
+    /// </summary>
+    public bool MeetingCheckInEnabled { get; set; } = true;
+
+    /// <summary>Minutes added each time the learner says yes, and the wait before the next question.</summary>
+    public int MeetingCheckInExtensionMinutes { get; set; } = 5;
+
+    /// <summary>Maximum number of "yes" answers before the coach ends the call.</summary>
+    public int MeetingCheckInMaxExtensions { get; set; } = 3;
+
+    /// <summary>How long the coach waits for a yes or no before ending the call.</summary>
+    public int MeetingCheckInAnswerTimeoutSeconds { get; set; } = 45;
+
     /// <summary>Send post-meeting feedback summary email via Graph sendMail.</summary>
     public bool SendFeedbackEmail { get; set; } = true;
 
