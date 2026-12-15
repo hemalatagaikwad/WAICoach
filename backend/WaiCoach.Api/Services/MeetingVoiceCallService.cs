@@ -544,6 +544,8 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             return;
         }
 
+        await PrewarmUpcomingOpeningsAsync(DateTime.UtcNow, cancellationToken);
+
         var callbackBase = ResolveCallbackBaseUrl();
         if (string.IsNullOrWhiteSpace(callbackBase))
         {
@@ -584,6 +586,61 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Automatic Teams meeting join failed for meeting {MeetingId}", id);
+            }
+        }
+    }
+
+    private const int OpeningPrewarmLeadMinutes = 5;
+
+    /// <summary>
+    /// Creates the coach session and its opening line shortly before a Teams meeting starts, so the
+    /// LLM call is not on the join path. Leaves the meeting status alone; the join flow still marks it In Progress.
+    /// </summary>
+    private async Task PrewarmUpcomingOpeningsAsync(DateTime now, CancellationToken cancellationToken)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<WaiCoachDbContext>();
+        var sessions = scope.ServiceProvider.GetRequiredService<IPracticeSessionService>();
+
+        var upcoming = await db.MeetingSchedules
+            .Include(m => m.Scenario)
+            .Where(m => m.Status == "Scheduled"
+                && m.SessionId == null
+                && m.AcsCallConnectionId == null
+                && m.JoinUrl != null
+                && (m.JoinUrl.Contains("teams.microsoft.com") || m.JoinUrl.Contains("teams.live.com"))
+                && m.ScheduledAt > now
+                && m.ScheduledAt <= now.AddMinutes(OpeningPrewarmLeadMinutes))
+            .ToListAsync(cancellationToken);
+
+        foreach (var meeting in upcoming)
+        {
+            if (meeting.Scenario is null)
+            {
+                continue;
+            }
+
+            try
+            {
+                var session = await sessions.CreateWithOpeningAsync(
+                    meeting.UserId,
+                    meeting.Scenario,
+                    cancellationToken,
+                    spokenTurn: true,
+                    agenda: meeting.Agenda);
+                meeting.SessionId = session.Id;
+                meeting.PracticeSession = session;
+                meeting.UpdatedAt = DateTime.UtcNow;
+                await db.SaveChangesAsync(cancellationToken);
+
+                _logger.LogInformation(
+                    "Prepared coach session {SessionId} and opening line for meeting {MeetingId} before the join.",
+                    session.Id,
+                    meeting.Id);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Could not prepare the opening line for meeting {MeetingId}; the join will retry it.", meeting.Id);
             }
         }
     }

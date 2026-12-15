@@ -110,6 +110,13 @@ public sealed class LiveTurnLoop
 
     private async Task<string?> ReadOpeningWhenLearnerCanHearAsync(CancellationToken cancellationToken)
     {
+        // Synthesize the introduction while we wait for the learner, so it plays as soon as it is allowed.
+        var opening = await _conversation.GetOpeningLineAsync(cancellationToken).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(opening))
+        {
+            await _tts.PrefetchAsync(opening, _conversation.CustomerVoiceName).ConfigureAwait(false);
+        }
+
         try
         {
             _logger.LogInformation("Waiting for a learner to be in the meeting before the introduction.");
@@ -124,7 +131,9 @@ public sealed class LiveTurnLoop
         }
 
         await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken).ConfigureAwait(false);
-        return await _conversation.GetOpeningLineAsync(cancellationToken).ConfigureAwait(false);
+        return string.IsNullOrWhiteSpace(opening)
+            ? await _conversation.GetOpeningLineAsync(cancellationToken).ConfigureAwait(false)
+            : opening;
     }
 
     private async Task HandleTranscriptAsync(string transcript, int turnNumber, CancellationToken cancellationToken)

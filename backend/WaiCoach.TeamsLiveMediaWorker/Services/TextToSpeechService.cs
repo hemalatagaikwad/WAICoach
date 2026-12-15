@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.CognitiveServices.Speech;
 using Microsoft.CognitiveServices.Speech.Audio;
 using Microsoft.Extensions.Options;
@@ -13,6 +14,7 @@ public sealed class TextToSpeechService : ITextToSpeechService
     private readonly AzureSpeechOptions _speech;
     private readonly IHostEnvironment _environment;
     private readonly ILogger<TextToSpeechService> _logger;
+    private readonly ConcurrentDictionary<string, Task<byte[]?>> _prefetched = new(StringComparer.Ordinal);
 
     public TextToSpeechService(
         IOptions<AzureSpeechOptions> speech,
@@ -27,6 +29,19 @@ public sealed class TextToSpeechService : ITextToSpeechService
     public bool IsConfigured =>
         !string.IsNullOrWhiteSpace(_speech.SubscriptionKey)
         && !string.IsNullOrWhiteSpace(_speech.Region);
+
+    public Task PrefetchAsync(string text, string? voiceName = null)
+    {
+        if (!IsConfigured || string.IsNullOrWhiteSpace(text))
+        {
+            return Task.CompletedTask;
+        }
+
+        var trimmed = text.Trim();
+        _prefetched.GetOrAdd(PrefetchKey(trimmed, voiceName), _ => SynthesizePrefetchAsync(trimmed, voiceName));
+        _logger.LogInformation("Prefetching opening audio ({Length} chars).", trimmed.Length);
+        return Task.CompletedTask;
+    }
 
     public async Task SynthesizeStreamingAsync(
         string text,
@@ -45,6 +60,17 @@ public sealed class TextToSpeechService : ITextToSpeechService
         if (string.IsNullOrWhiteSpace(text))
         {
             return;
+        }
+
+        if (_prefetched.TryRemove(PrefetchKey(text.Trim(), voiceName), out var prefetched))
+        {
+            var prefetchedPcm = await prefetched.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (prefetchedPcm is { Length: > 0 })
+            {
+                _logger.LogInformation("Playing prefetched audio ({Bytes} bytes).", prefetchedPcm.Length);
+                onPcmChunk(prefetchedPcm);
+                return;
+            }
         }
 
         try
@@ -118,6 +144,22 @@ public sealed class TextToSpeechService : ITextToSpeechService
         _logger.LogInformation("TTS WAV written to {Path}", path);
         return path;
     }
+
+    private async Task<byte[]?> SynthesizePrefetchAsync(string text, string? voiceName)
+    {
+        try
+        {
+            return await SynthesizePcmAsync(text, CancellationToken.None, voiceName).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Opening audio prefetch failed. The line will be synthesized when it is spoken.");
+            return null;
+        }
+    }
+
+    private static string PrefetchKey(string text, string? voiceName)
+        => $"{voiceName?.Trim() ?? string.Empty}\u001f{text}";
 
     private async Task SynthesizeWithPushStreamAsync(
         string text,

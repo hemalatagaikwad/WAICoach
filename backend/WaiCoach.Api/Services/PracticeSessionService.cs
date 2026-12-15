@@ -62,12 +62,25 @@ public class PracticeSessionService : IPracticeSessionService
             return;
         }
 
-        var openingMessage = await _conversationAiService.GenerateCustomerReplyAsync(
-            scenario,
-            Array.Empty<ConversationMessage>(),
-            cancellationToken,
-            spokenTurn,
-            agenda);
+        string openingMessage;
+        try
+        {
+            openingMessage = await _conversationAiService.GenerateCustomerReplyAsync(
+                scenario,
+                Array.Empty<ConversationMessage>(),
+                cancellationToken,
+                spokenTurn,
+                agenda);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // A slow or empty LLM response must not block the coach from joining on time.
+            _logger.LogWarning(
+                ex,
+                "Opening line generation failed for scenario {ScenarioId}. Using the standard introduction.",
+                scenario.Id);
+            openingMessage = FallbackOpeningLine(scenario);
+        }
 
         var aiMessage = new ConversationMessage
         {
@@ -80,6 +93,12 @@ public class PracticeSessionService : IPracticeSessionService
 
         _db.ConversationMessages.Add(aiMessage);
         session.Messages.Add(aiMessage);
+    }
+
+    private static string FallbackOpeningLine(Scenario scenario)
+    {
+        var name = string.IsNullOrWhiteSpace(scenario.Name) ? "today's session" : scenario.Name.Trim();
+        return $"Hi, thanks for joining. I'm your coach for {name}. Whenever you're ready, tell me where you'd like to start.";
     }
 
     public async Task<FeedbackDto> CompleteWithFeedbackAsync(
