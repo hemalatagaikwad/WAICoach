@@ -164,7 +164,7 @@ public class ConversationAiService : IConversationAiService
             _azureOpenAI,
             _options,
             messages,
-            spokenTurn ? 120 : null);
+            spokenTurn ? 512 : null);
         using var request = LlmRequestFactory.Create(payload, _azureOpenAI, _options);
         using var response = await _httpClient.SendAsync(request, cancellationToken);
         var body = await response.Content.ReadAsStringAsync(cancellationToken);

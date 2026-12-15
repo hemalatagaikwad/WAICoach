@@ -46,7 +46,7 @@ public class MicrosoftGraphOptions
     public bool MeetingCheckInEnabled { get; set; } = true;
 
     /// <summary>Minutes added each time the learner says yes, and the wait before the next question.</summary>
-    public int MeetingCheckInExtensionMinutes { get; set; } = 5;
+    public int MeetingCheckInExtensionMinutes { get; set; } = 2;
 
     /// <summary>Maximum number of "yes" answers before the coach ends the call.</summary>
     public int MeetingCheckInMaxExtensions { get; set; } = 3;

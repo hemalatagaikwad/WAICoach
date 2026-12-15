@@ -745,6 +745,17 @@ public class MeetingSchedulesController : ControllerBase
 
             try
             {
+                // The VM worker may already be in the Teams meeting without audio. Ask it to leave
+                // so the learner does not see a second coach next to the one-to-one call.
+                if (liveReady)
+                {
+                    var left = await _liveWorker.RequestHangUpAsync(id, cancellationToken);
+                    _logger.LogInformation(
+                        "Asked live worker to leave meeting {MeetingId} before the one-to-one fallback (left={Left}).",
+                        id,
+                        left);
+                }
+
                 await _voiceCallService.CallLearnerAsync(id, cancellationToken);
             }
             catch (Exception ex)

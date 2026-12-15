@@ -34,6 +34,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
     private readonly ISpeechService _speechService;
     private readonly IScenarioVoiceResolver _voiceResolver;
     private readonly ILiveMediaWorkerNotifier _liveWorker;
+    private readonly IMeetingJoinGate _joinGate;
     private readonly ILogger<MeetingVoiceCallService> _logger;
     private readonly ConcurrentDictionary<Guid, CallRuntime> _runtimes = new();
 
@@ -55,6 +56,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         ISpeechService speechService,
         IScenarioVoiceResolver voiceResolver,
         ILiveMediaWorkerNotifier liveWorker,
+        IMeetingJoinGate joinGate,
         ILogger<MeetingVoiceCallService> logger)
     {
         _scopeFactory = scopeFactory;
@@ -65,6 +67,7 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
         _speechService = speechService;
         _voiceResolver = voiceResolver;
         _liveWorker = liveWorker;
+        _joinGate = joinGate;
         _logger = logger;
         if (_acs.Enabled)
         {
@@ -591,6 +594,15 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
     /// </summary>
     private async Task JoinScheduledTeamsMeetingAsync(Guid meetingId, CancellationToken cancellationToken)
     {
+        using var joinLease = _joinGate.TryEnter(meetingId);
+        if (joinLease is null)
+        {
+            _logger.LogInformation(
+                "Skipping calendar auto-join for meeting {MeetingId}; a join is already in progress.",
+                meetingId);
+            return;
+        }
+
         using (var scope = _scopeFactory.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<WaiCoachDbContext>();
@@ -599,7 +611,9 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
                 .Include(m => m.Scenario)
                 .Include(m => m.User)
                 .SingleOrDefaultAsync(m => m.Id == meetingId, cancellationToken);
-            if (meeting is null || string.Equals(meeting.Status, "Completed", StringComparison.OrdinalIgnoreCase))
+            if (meeting is null
+                || string.Equals(meeting.Status, "Completed", StringComparison.OrdinalIgnoreCase)
+                || !string.IsNullOrWhiteSpace(meeting.AcsCallConnectionId))
             {
                 return;
             }
@@ -647,10 +661,31 @@ public class MeetingVoiceCallService : IMeetingVoiceCallService
             return;
         }
 
-        _logger.LogInformation(
-            "Live worker did not attach for calendar meeting {MeetingId}; adding the coach with Graph Join (speak-only in the meeting).",
+        _logger.LogWarning(
+            "Live worker did not attach for calendar meeting {MeetingId}; starting a one-to-one coach call for real-time two-way voice instead of speak-only Graph Join.",
             meetingId);
-        await ConnectAsync(meetingId, force: true, cancellationToken);
+        await StartOneToOneFallbackAsync(meetingId, workerMayBeInMeeting: liveReady, cancellationToken);
+    }
+
+    /// <summary>
+    /// Falls back to a one-to-one learner call. When the VM worker was asked to join, it may already be in
+    /// the Teams meeting without audio, so first ask it to leave. Otherwise the meeting shows two coaches.
+    /// </summary>
+    private async Task StartOneToOneFallbackAsync(
+        Guid meetingId,
+        bool workerMayBeInMeeting,
+        CancellationToken cancellationToken = default)
+    {
+        if (workerMayBeInMeeting)
+        {
+            var left = await _liveWorker.RequestHangUpAsync(meetingId, cancellationToken);
+            _logger.LogInformation(
+                "Asked live worker to leave meeting {MeetingId} before the one-to-one fallback (left={Left}).",
+                meetingId,
+                left);
+        }
+
+        await CallLearnerAsync(meetingId, cancellationToken);
     }
 
     private async Task OnCallConnectedAsync(
